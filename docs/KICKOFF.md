@@ -34,7 +34,7 @@ Web API, UI, Docker, CI/CD, brokers, scheduler, polling, mock REST server, micro
 | M1 Source A end to end | 18:30 | 17:43 |
 | M2 Source B, quality policies, dedup | 19:15 | 17:52 |
 | M3 batches and retry, analytics | 19:50 | 18:36 |
-| M4 documentation | 20:15 | |
+| M4 documentation | 20:15 | 19:05 |
 | Final verification | 20:50 | |
 | Push and submission | 21:00 | |
 
