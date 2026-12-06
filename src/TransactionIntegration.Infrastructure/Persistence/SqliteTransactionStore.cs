@@ -23,9 +23,9 @@ public sealed class SqliteTransactionStore(
     private const int SqliteLocked = 6;
 
     /// <summary>
-    /// Parameters per multi-row statement. SQLite's hard limit is 32,766, but it resolves named parameters by a linear
-    /// search, so binding a statement costs O(parameters²): around 2,000 keeps binding cheap while a 1,000-row batch
-    /// still needs only about 10 statements instead of thousands.
+    /// Parameters per multi-row statement, well below SQLite's hard limit of 32,766. Statements with ~32,000 parameters
+    /// were observed to be very slow (suspected: linear named-parameter lookup, so quadratic binding); around 2,000
+    /// keeps a 1,000-row batch at about 10 statements.
     /// </summary>
     internal const int MaxParametersPerStatement = 2_000;
 
