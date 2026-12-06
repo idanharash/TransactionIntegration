@@ -30,6 +30,9 @@ public abstract class DatabaseTest : IAsyncLifetime
     public CoreBankingCsvSource CoreBankingSource(string? path = null) =>
         new(path ?? SampleFile("core_banking.csv"), new CoreBankingNormalizer(TestReferenceData.Create()));
 
+    public CardProcessorJsonSource CardProcessorSource(string? path = null) =>
+        new(path ?? SampleFile("card_processor.json"), new CardProcessorNormalizer(TestReferenceData.Create()));
+
     public async Task<List<T>> QueryAsync<T>(string sql, object? param = null)
     {
         await using var connection = await Database.OpenAsync(CancellationToken.None);
