@@ -6,7 +6,7 @@ namespace TransactionIntegration.Tests.Integration;
 /// <summary>Regression tests for multi-row INSERT ... RETURNING persistence.</summary>
 public class SetBasedPersistenceTests : DatabaseTest
 {
-    private readonly CoreBankingNormalizer _normalizer = new(TestReferenceData.Create());
+    private readonly CoreBankingNormalizer _normalizer = new(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create());
 
     private RecordResult Line(string transactionRef, string amount = "-10.00", string currency = "ILS") =>
         _normalizer.Normalize($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;{amount};{currency};20;SHOP");

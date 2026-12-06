@@ -4,16 +4,15 @@ using TransactionIntegration.Core.Model;
 
 namespace TransactionIntegration.Core.Normalization;
 
-/// <summary>Rules shared by all sources. Pure functions: each returns an explicit <see cref="RuleResult{T}"/>.</summary>
-public static partial class BusinessRules
+/// <summary>The shared rules, with the reference data (exchange rates) injected.</summary>
+public sealed partial class TransactionRules(ReferenceData reference) : ITransactionRules
 {
     public const decimal ReviewThresholdIls = 10_000m;
     public const string UnknownCategory = "UNKNOWN";
 
     private static readonly TextInfo TitleCase = CultureInfo.InvariantCulture.TextInfo;
 
-    /// <summary>Legacy "0012345" and card "CUST-12345" both become "CUST-12345".</summary>
-    public static RuleResult<string> NormalizeCustomerRef(string? value)
+    public RuleResult<string> NormalizeCustomerRef(string? value)
     {
         var trimmed = value?.Trim().ToUpperInvariant() ?? "";
         var digits = trimmed.StartsWith("CUST-", StringComparison.Ordinal) ? trimmed[5..] : trimmed;
@@ -28,8 +27,7 @@ public static partial class BusinessRules
             : RuleResult<string>.Accept("CUST-" + number);
     }
 
-    /// <summary>Builds "First Last" in title case. Rejects a missing first or last name.</summary>
-    public static RuleResult<string> NormalizeFullName(string? firstName, string? lastName, string? originalValue)
+    public RuleResult<string> NormalizeFullName(string? firstName, string? lastName, string? originalValue)
     {
         var first = CollapseSpaces(firstName);
         var last = CollapseSpaces(lastName);
@@ -42,8 +40,7 @@ public static partial class BusinessRules
         };
     }
 
-    /// <summary>Uppercases the currency (a recorded correction) and finds its ILS rate; rejects a currency without a rate.</summary>
-    public static RuleResult<(string Currency, decimal Rate)> NormalizeCurrency(string? value, ReferenceData reference)
+    public RuleResult<(string Currency, decimal Rate)> NormalizeCurrency(string? value)
     {
         var trimmed = value?.Trim() ?? "";
         var upper = trimmed.ToUpperInvariant();
@@ -58,21 +55,18 @@ public static partial class BusinessRules
                 new QualityIssue(IssueTypes.CurrencyCaseNormalized, IssueOutcome.Corrected, "Currency code normalized to uppercase.", value, upper));
     }
 
-    /// <summary>The amount must fit the two-decimal minor unit assumed for every supported currency.</summary>
-    public static RuleResult<decimal> RequireMinorUnitPrecision(decimal amount, string? originalValue) =>
+    public RuleResult<decimal> RequireMinorUnitPrecision(decimal amount, string? originalValue) =>
         decimal.Round(amount, 2) == amount
             ? RuleResult<decimal>.Accept(amount)
             : RuleResult<decimal>.Reject(IssueTypes.InvalidAmount, "Amount has more than two decimal places.", originalValue);
 
-    /// <summary>Converts to ILS once per transaction, rounded to 2 decimals, midpoint away from zero.</summary>
-    public static decimal ToIls(decimal amount, decimal rate) =>
+    public decimal ToIls(decimal amount, decimal rate) =>
         decimal.Round(amount * rate, 2, MidpointRounding.AwayFromZero);
 
-    public static bool RequiresReview(Direction direction, decimal ilsAmount) =>
+    public bool RequiresReview(Direction direction, decimal ilsAmount) =>
         direction == Direction.Debit && ilsAmount > ReviewThresholdIls;
 
-    /// <summary>Maps a source code to a category, or to UNKNOWN with a recorded correction. Never rejects.</summary>
-    public static RuleResult<string> MapCategory(string? code, IReadOnlyDictionary<string, string> mapping, string codeName)
+    public RuleResult<string> MapCategory(string? code, IReadOnlyDictionary<string, string> mapping, string codeName)
     {
         var trimmed = code?.Trim() ?? "";
         if (mapping.TryGetValue(trimmed, out var category))
@@ -85,7 +79,7 @@ public static partial class BusinessRules
             new QualityIssue(IssueTypes.UnknownCategory, IssueOutcome.Corrected, reason, code, UnknownCategory));
     }
 
-    public static string? ToTitleOrNull(string? value)
+    public string? ToTitleOrNull(string? value)
     {
         var collapsed = CollapseSpaces(value);
         return collapsed.Length == 0 ? null : ToTitle(collapsed);

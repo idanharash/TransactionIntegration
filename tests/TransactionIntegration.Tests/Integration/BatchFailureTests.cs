@@ -10,7 +10,7 @@ namespace TransactionIntegration.Tests.Integration;
 
 public class BatchFailureTests : DatabaseTest
 {
-    private readonly CoreBankingNormalizer _normalizer = new(TestReferenceData.Create());
+    private readonly CoreBankingNormalizer _normalizer = new(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create());
 
     private RecordResult Valid(string transactionRef) =>
         _normalizer.Normalize($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;-10.00;ILS;20;SHOP");

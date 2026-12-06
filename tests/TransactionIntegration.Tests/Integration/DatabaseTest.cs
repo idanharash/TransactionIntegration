@@ -31,10 +31,10 @@ public abstract class DatabaseTest : IAsyncLifetime
         new(store ?? Store, new IngestionOptions { BatchSize = batchSize }, NullLogger<IngestionService>.Instance);
 
     public CoreBankingCsvSource CoreBankingSource(string? path = null) =>
-        new(path ?? SampleFile("core_banking.csv"), new CoreBankingNormalizer(TestReferenceData.Create()));
+        new(path ?? SampleFile("core_banking.csv"), new CoreBankingNormalizer(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create()));
 
     public CardProcessorJsonSource CardProcessorSource(string? path = null) =>
-        new(path ?? SampleFile("card_processor.json"), new CardProcessorNormalizer(TestReferenceData.Create()));
+        new(path ?? SampleFile("card_processor.json"), new CardProcessorNormalizer(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create()));
 
     public async Task<List<T>> QueryAsync<T>(string sql, object? param = null)
     {

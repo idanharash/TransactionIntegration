@@ -6,7 +6,8 @@ namespace TransactionIntegration.Tests.Unit;
 
 public class CardProcessorNormalizerTests
 {
-    private readonly CardProcessorNormalizer _normalizer = new(TestReferenceData.Create());
+    private static readonly ReferenceData Reference = TestReferenceData.Create();
+    private readonly CardProcessorNormalizer _normalizer = new(new TransactionRules(Reference), Reference);
 
     private RecordResult Normalize(string json) => _normalizer.Normalize(JsonDocument.Parse(json).RootElement);
 

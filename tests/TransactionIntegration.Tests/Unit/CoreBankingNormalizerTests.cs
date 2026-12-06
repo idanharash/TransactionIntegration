@@ -5,7 +5,8 @@ namespace TransactionIntegration.Tests.Unit;
 
 public class CoreBankingNormalizerTests
 {
-    private readonly CoreBankingNormalizer _normalizer = new(TestReferenceData.Create());
+    private static readonly ReferenceData Reference = TestReferenceData.Create();
+    private readonly CoreBankingNormalizer _normalizer = new(new TransactionRules(Reference), Reference);
 
     [Fact]
     public void Debit_line_matches_the_target_model_example()
@@ -38,7 +39,7 @@ public class CoreBankingNormalizerTests
     [Fact]
     public void Winter_date_uses_standard_time_offset()
     {
-        var (timestamp, _) = CoreBankingNormalizer.ParseDate("26/10/2026").Value; // DST ended on 25/10/2026
+        var (timestamp, _) = _normalizer.ParseDate("26/10/2026").Value; // DST ended on 25/10/2026
         Assert.Equal(TimeSpan.FromHours(2), timestamp.Offset);
         Assert.Equal(new DateTimeOffset(2026, 10, 25, 22, 0, 0, TimeSpan.Zero), timestamp.ToUniversalTime());
     }

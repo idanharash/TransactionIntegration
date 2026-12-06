@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -53,8 +54,13 @@ try
         .AddSingleton<ITransactionStore, SqliteTransactionStore>()
         .AddSingleton<IngestionService>()
         .AddSingleton<AnalyticsRunner>()
-        .AddSingleton<CoreBankingNormalizer>()
-        .AddSingleton<CardProcessorNormalizer>()
+        .AddSingleton<ITransactionRules, TransactionRules>()
+        .AddSingleton<IRecordNormalizer<string>, CoreBankingNormalizer>()
+        .AddSingleton<IRecordNormalizer<JsonElement>, CardProcessorNormalizer>()
+        .AddKeyedSingleton<ITransactionSource>("A", (provider, _) =>
+            new CoreBankingCsvSource(ExistingFile(settings.CoreBankingPath), provider.GetRequiredService<IRecordNormalizer<string>>()))
+        .AddKeyedSingleton<ITransactionSource>("B", (provider, _) =>
+            new CardProcessorJsonSource(ExistingFile(settings.CardProcessorPath), provider.GetRequiredService<IRecordNormalizer<JsonElement>>()))
         .BuildServiceProvider();
 
     using (services)
@@ -74,9 +80,7 @@ try
 
         foreach (var name in sources!)
         {
-            ITransactionSource source = name == "A"
-                ? new CoreBankingCsvSource(ExistingFile(settings.CoreBankingPath), services.GetRequiredService<CoreBankingNormalizer>())
-                : new CardProcessorJsonSource(ExistingFile(settings.CardProcessorPath), services.GetRequiredService<CardProcessorNormalizer>());
+            var source = services.GetRequiredKeyedService<ITransactionSource>(name);
             var summary = await services.GetRequiredService<IngestionService>().IngestAsync(source, cancellationToken);
             PrintSummary(summary);
         }

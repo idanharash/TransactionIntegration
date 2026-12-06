@@ -10,7 +10,7 @@ namespace TransactionIntegration.Infrastructure.Sources;
 /// Source B: a saved card processor API response (a JSON array), streamed element by element.
 /// In production an HTTP adapter implementing <see cref="ITransactionSource"/> would read the API response stream the same way.
 /// </summary>
-public sealed class CardProcessorJsonSource(string filePath, CardProcessorNormalizer normalizer) : ITransactionSource
+public sealed class CardProcessorJsonSource(string filePath, IRecordNormalizer<JsonElement> normalizer) : ITransactionSource
 {
     public string SourceSystem => SourceSystems.CardProcessor;
 

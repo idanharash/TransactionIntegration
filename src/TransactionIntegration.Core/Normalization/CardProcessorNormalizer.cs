@@ -9,7 +9,7 @@ namespace TransactionIntegration.Core.Normalization;
 /// Source B: one element of the card processor API response. The timestamp carries its own offset, which is kept;
 /// direction is explicit; the amount may be a number or a numeric string.
 /// </summary>
-public sealed partial class CardProcessorNormalizer(ReferenceData reference)
+public sealed partial class CardProcessorNormalizer(ITransactionRules rules, ReferenceData reference) : IRecordNormalizer<JsonElement>
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -32,11 +32,11 @@ public sealed partial class CardProcessorNormalizer(ReferenceData reference)
             return Rejected(new QualityIssue(IssueTypes.MissingTransactionRef, IssueOutcome.Rejected, "Transaction reference is missing."));
         }
 
-        var customerRef = BusinessRules.NormalizeCustomerRef(dto.Account?.CustomerRef);
+        var customerRef = rules.NormalizeCustomerRef(dto.Account?.CustomerRef);
         if (customerRef.IsRejected) return Rejected(customerRef.Rejection!);
 
         var holder = dto.Account?.Holder;
-        var fullName = BusinessRules.NormalizeFullName(holder?.FirstName, holder?.LastName, HolderText(element));
+        var fullName = rules.NormalizeFullName(holder?.FirstName, holder?.LastName, HolderText(element));
         if (fullName.IsRejected) return Rejected(fullName.Rejection!);
 
         var timestamp = ParseTimestamp(dto.PostedAt);
@@ -48,31 +48,31 @@ public sealed partial class CardProcessorNormalizer(ReferenceData reference)
         var direction = ParseDirection(dto.Amount?.Direction);
         if (direction.IsRejected) return Rejected(direction.Rejection!);
 
-        var currency = BusinessRules.NormalizeCurrency(dto.Amount?.Currency, reference);
+        var currency = rules.NormalizeCurrency(dto.Amount?.Currency);
         if (currency.IsRejected) return Rejected(currency.Rejection!);
 
-        var category = BusinessRules.MapCategory(dto.Merchant?.Mcc, reference.CardMccCategories, "merchant MCC");
+        var category = rules.MapCategory(dto.Merchant?.Mcc, reference.CardMccCategories, "merchant MCC");
 
-        var ils = BusinessRules.ToIls(amount.Value, currency.Value.Rate);
+        var ils = rules.ToIls(amount.Value, currency.Value.Rate);
         var description = dto.Merchant?.Name?.Trim();
         var transaction = new NormalizedTransaction(
             SourceSystems.CardProcessor, transactionRef, customerRef.Value, fullName.Value, timestamp.Value,
             DateOnly.FromDateTime(timestamp.Value.DateTime), // local date in the original offset
             direction.Value, amount.Value, currency.Value.Currency, ils, category.Value,
             string.IsNullOrEmpty(description) ? null : description,
-            BusinessRules.RequiresReview(direction.Value, ils));
+            rules.RequiresReview(direction.Value, ils));
         return RecordResult.Accepted(transaction, raw, [.. amount.Corrections, .. currency.Corrections, .. category.Corrections]);
     }
 
     /// <summary>ISO 8601 with an explicit offset or 'Z'. A timestamp without an offset is rejected rather than guessed.</summary>
-    internal static RuleResult<DateTimeOffset> ParseTimestamp(string? value) =>
+    private RuleResult<DateTimeOffset> ParseTimestamp(string? value) =>
         value is not null && ExplicitOffset().IsMatch(value)
             && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp)
             ? RuleResult<DateTimeOffset>.Accept(timestamp)
             : RuleResult<DateTimeOffset>.Reject(IssueTypes.InvalidDate, "Timestamp is missing, invalid or has no UTC offset.", value);
 
     /// <summary>A numeric string is converted (recorded); a negative value becomes positive (recorded).</summary>
-    internal static RuleResult<decimal> ParseAmount(JsonElement? value)
+    private RuleResult<decimal> ParseAmount(JsonElement? value)
     {
         var corrections = new List<QualityIssue>();
         decimal amount;
@@ -89,7 +89,7 @@ public sealed partial class CardProcessorNormalizer(ReferenceData reference)
                 return RuleResult<decimal>.Reject(IssueTypes.InvalidAmount, "Amount is missing or not numeric.", value?.GetRawText());
         }
 
-        var precise = BusinessRules.RequireMinorUnitPrecision(amount, value?.GetRawText());
+        var precise = rules.RequireMinorUnitPrecision(amount, value?.GetRawText());
         if (precise.IsRejected)
         {
             return precise;
@@ -106,7 +106,7 @@ public sealed partial class CardProcessorNormalizer(ReferenceData reference)
         return RuleResult<decimal>.Accept(amount, corrections);
     }
 
-    internal static RuleResult<Direction> ParseDirection(string? value) => value?.Trim() switch
+    private RuleResult<Direction> ParseDirection(string? value) => value?.Trim() switch
     {
         "DEBIT" => RuleResult<Direction>.Accept(Direction.Debit),
         "CREDIT" => RuleResult<Direction>.Accept(Direction.Credit),

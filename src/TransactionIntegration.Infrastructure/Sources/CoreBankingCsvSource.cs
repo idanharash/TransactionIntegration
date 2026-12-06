@@ -6,7 +6,7 @@ using TransactionIntegration.Core.Normalization;
 namespace TransactionIntegration.Infrastructure.Sources;
 
 /// <summary>Source A: streams the semicolon-delimited extract line by line.</summary>
-public sealed class CoreBankingCsvSource(string filePath, CoreBankingNormalizer normalizer) : ITransactionSource
+public sealed class CoreBankingCsvSource(string filePath, IRecordNormalizer<string> normalizer) : ITransactionSource
 {
     public string SourceSystem => SourceSystems.CoreBanking;
 
