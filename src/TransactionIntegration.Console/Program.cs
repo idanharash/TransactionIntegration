@@ -11,10 +11,18 @@ using TransactionIntegration.Infrastructure.Sources;
 
 const string Usage = """
     Usage (from the repository root):
-      dotnet run --project src/TransactionIntegration.Console -- --source A
+      dotnet run --project src/TransactionIntegration.Console -- --source A|B|all
     """;
 
-if (args is not ["--source", var sourceArg] || !string.Equals(sourceArg, "A", StringComparison.OrdinalIgnoreCase))
+string[]? sources = args is ["--source", var sourceArg] ? sourceArg.ToUpperInvariant() switch
+{
+    "A" => ["A"],
+    "B" => ["B"],
+    "ALL" => ["A", "B"],
+    _ => null,
+} : null;
+
+if (sources is null)
 {
     Console.Error.WriteLine(Usage);
     return 2;
@@ -41,15 +49,21 @@ try
         .AddSingleton<ITransactionStore, SqliteTransactionStore>()
         .AddSingleton<IngestionService>()
         .AddSingleton<CoreBankingNormalizer>()
+        .AddSingleton<CardProcessorNormalizer>()
         .BuildServiceProvider();
 
     using (services)
     {
         var cancellationToken = CancellationToken.None;
         await services.GetRequiredService<SqliteDatabase>().InitializeAsync(cancellationToken);
-        var source = new CoreBankingCsvSource(ExistingFile(settings.CoreBankingPath), services.GetRequiredService<CoreBankingNormalizer>());
-        var summary = await services.GetRequiredService<IngestionService>().IngestAsync(source, cancellationToken);
-        PrintSummary(summary);
+        foreach (var name in sources)
+        {
+            ITransactionSource source = name == "A"
+                ? new CoreBankingCsvSource(ExistingFile(settings.CoreBankingPath), services.GetRequiredService<CoreBankingNormalizer>())
+                : new CardProcessorJsonSource(ExistingFile(settings.CardProcessorPath), services.GetRequiredService<CardProcessorNormalizer>());
+            var summary = await services.GetRequiredService<IngestionService>().IngestAsync(source, cancellationToken);
+            PrintSummary(summary);
+        }
     }
 
     return 0;
