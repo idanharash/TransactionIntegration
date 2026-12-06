@@ -15,46 +15,52 @@ public sealed class CoreBankingNormalizer(ReferenceData reference)
 
     private static readonly TimeZoneInfo Jerusalem = TimeZoneInfo.FindSystemTimeZoneById("Asia/Jerusalem");
 
+    /// <summary>Applies the rules in order and stops at the first rejection.</summary>
     public RecordResult Normalize(string line)
     {
         var fields = line.Split(';');
         var transactionRef = fields[0].Trim();
-        var refOrNull = transactionRef.Length == 0 ? null : transactionRef;
-        try
+        RecordResult Rejected(QualityIssue rejection) =>
+            RecordResult.Rejected(SourceSystems.CoreBanking, transactionRef.Length == 0 ? null : transactionRef, line, rejection);
+
+        if (fields.Length != FieldCount)
         {
-            if (fields.Length != FieldCount)
-            {
-                throw RejectionException.Of(IssueTypes.InvalidRecord, $"Expected {FieldCount} fields, found {fields.Length}.");
-            }
-
-            if (refOrNull is null)
-            {
-                throw RejectionException.Of(IssueTypes.MissingTransactionRef, "Transaction reference is missing.");
-            }
-
-            var corrections = new List<QualityIssue>();
-            var customerRef = BusinessRules.NormalizeCustomerRef(fields[1]);
-            var fullName = NormalizeLastFirstName(fields[2]);
-            var (timestamp, businessDate) = ParseDate(fields[4]);
-            var (direction, amount) = ParseSignedAmount(fields[5]);
-            var (currency, rate) = BusinessRules.NormalizeCurrency(fields[6], reference, corrections);
-            var ils = BusinessRules.ToIls(amount, rate);
-            var category = BusinessRules.MapCategory(fields[7], reference.LegacyTransactionCodes, "transaction code", corrections);
-
-            var transaction = new NormalizedTransaction(
-                SourceSystems.CoreBanking, transactionRef, customerRef, fullName, timestamp, businessDate,
-                direction, amount, currency, ils, category, BusinessRules.ToTitleOrNull(fields[8]),
-                BusinessRules.RequiresReview(direction, ils));
-            return RecordResult.Accepted(transaction, line, corrections);
+            return Rejected(new QualityIssue(IssueTypes.InvalidRecord, IssueOutcome.Rejected, $"Expected {FieldCount} fields, found {fields.Length}."));
         }
-        catch (RejectionException rejection)
+
+        if (transactionRef.Length == 0)
         {
-            return RecordResult.Rejected(SourceSystems.CoreBanking, refOrNull, line, rejection.Issue);
+            return Rejected(new QualityIssue(IssueTypes.MissingTransactionRef, IssueOutcome.Rejected, "Transaction reference is missing."));
         }
+
+        var customerRef = BusinessRules.NormalizeCustomerRef(fields[1]);
+        if (customerRef.IsRejected) return Rejected(customerRef.Rejection!);
+
+        var fullName = NormalizeLastFirstName(fields[2]);
+        if (fullName.IsRejected) return Rejected(fullName.Rejection!);
+
+        var date = ParseDate(fields[4]);
+        if (date.IsRejected) return Rejected(date.Rejection!);
+
+        var amount = ParseSignedAmount(fields[5]);
+        if (amount.IsRejected) return Rejected(amount.Rejection!);
+
+        var currency = BusinessRules.NormalizeCurrency(fields[6], reference);
+        if (currency.IsRejected) return Rejected(currency.Rejection!);
+
+        var category = BusinessRules.MapCategory(fields[7], reference.LegacyTransactionCodes, "transaction code");
+
+        var (direction, originalAmount) = amount.Value;
+        var ils = BusinessRules.ToIls(originalAmount, currency.Value.Rate);
+        var transaction = new NormalizedTransaction(
+            SourceSystems.CoreBanking, transactionRef, customerRef.Value, fullName.Value, date.Value.Timestamp, date.Value.BusinessDate,
+            direction, originalAmount, currency.Value.Currency, ils, category.Value, BusinessRules.ToTitleOrNull(fields[8]),
+            BusinessRules.RequiresReview(direction, ils));
+        return RecordResult.Accepted(transaction, line, [.. currency.Corrections, .. category.Corrections]);
     }
 
     /// <summary>"LEVI DANA" becomes "Dana Levi". The first word is the last name; the remaining words are the first name.</summary>
-    internal static string NormalizeLastFirstName(string value)
+    internal static RuleResult<string> NormalizeLastFirstName(string value)
     {
         var words = value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var last = words.Length > 0 ? words[0] : null;
@@ -63,26 +69,32 @@ public sealed class CoreBankingNormalizer(ReferenceData reference)
     }
 
     /// <summary>dd/MM/yyyy at midnight in Asia/Jerusalem, with the offset in effect on that date (DST aware).</summary>
-    internal static (DateTimeOffset Timestamp, DateOnly BusinessDate) ParseDate(string value)
+    internal static RuleResult<(DateTimeOffset Timestamp, DateOnly BusinessDate)> ParseDate(string value)
     {
         if (!DateOnly.TryParseExact(value.Trim(), "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
         {
-            throw RejectionException.Of(IssueTypes.InvalidDate, "Date is not a valid dd/MM/yyyy date.", value);
+            return RuleResult<(DateTimeOffset, DateOnly)>.Reject(IssueTypes.InvalidDate, "Date is not a valid dd/MM/yyyy date.", value);
         }
 
         // Israel changes clocks at 02:00, so local midnight always exists and is never ambiguous.
         var midnight = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
-        return (new DateTimeOffset(midnight, Jerusalem.GetUtcOffset(midnight)), date);
+        return RuleResult<(DateTimeOffset, DateOnly)>.Accept((new DateTimeOffset(midnight, Jerusalem.GetUtcOffset(midnight)), date));
     }
 
-    internal static (Direction Direction, decimal Amount) ParseSignedAmount(string value)
+    /// <summary>Negative amounts are debits; zero or positive amounts are credits.</summary>
+    internal static RuleResult<(Direction Direction, decimal Amount)> ParseSignedAmount(string value)
     {
         if (!decimal.TryParse(value.Trim(), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount))
         {
-            throw RejectionException.Of(IssueTypes.InvalidAmount, "Amount is not a valid number.", value);
+            return RuleResult<(Direction, decimal)>.Reject(IssueTypes.InvalidAmount, "Amount is not a valid number.", value);
         }
 
-        BusinessRules.EnsureMinorUnitPrecision(amount, value);
-        return amount < 0 ? (Direction.Debit, -amount) : (Direction.Credit, amount);
+        var precise = BusinessRules.RequireMinorUnitPrecision(amount, value);
+        if (precise.IsRejected)
+        {
+            return RuleResult<(Direction, decimal)>.Reject(precise.Rejection!.IssueType, precise.Rejection.Reason, value);
+        }
+
+        return RuleResult<(Direction, decimal)>.Accept(amount < 0 ? (Direction.Debit, -amount) : (Direction.Credit, amount));
     }
 }

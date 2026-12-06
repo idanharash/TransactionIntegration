@@ -38,7 +38,7 @@ public class CoreBankingNormalizerTests
     [Fact]
     public void Winter_date_uses_standard_time_offset()
     {
-        var (timestamp, _) = CoreBankingNormalizer.ParseDate("26/10/2026"); // DST ended on 25/10/2026
+        var (timestamp, _) = CoreBankingNormalizer.ParseDate("26/10/2026").Value; // DST ended on 25/10/2026
         Assert.Equal(TimeSpan.FromHours(2), timestamp.Offset);
         Assert.Equal(new DateTimeOffset(2026, 10, 25, 22, 0, 0, TimeSpan.Zero), timestamp.ToUniversalTime());
     }
