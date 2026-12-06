@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using TransactionIntegration.Core.Model;
 using TransactionIntegration.Core.Normalization;
 using TransactionIntegration.Infrastructure.Sources;
@@ -8,9 +9,12 @@ public class CoreBankingNormalizerTests
 {
     private static readonly ReferenceData Reference = TestReferenceData.Create();
     private readonly CoreBankingNormalizer _normalizer = new(new TransactionRules(Reference), Reference);
-    private readonly CoreBankingLineParser _parser = new();
+    private readonly CoreBankingAdapter _adapter;
 
-    private RecordResult Normalize(string line) => _normalizer.Normalize(_parser.Parse(line));
+    public CoreBankingNormalizerTests() => _adapter = new CoreBankingAdapter(Options.Create(new CoreBankingOptions()), _normalizer);
+
+    /// <summary>Through the adapter, so each case starts from a delivered line.</summary>
+    private RecordResult Normalize(string line) => _adapter.Read(line);
 
     [Fact]
     public void Debit_line_matches_the_target_model_example()

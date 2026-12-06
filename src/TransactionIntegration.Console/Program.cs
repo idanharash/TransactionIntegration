@@ -45,24 +45,24 @@ try
             .AddConfiguration(configuration.GetSection("Logging"))
             .AddSimpleConsole(options => { options.SingleLine = true; options.TimestampFormat = "HH:mm:ss "; }))
         .AddSingleton(settings)
+        .Configure<ReferenceDataOptions>(o => o.FilePath = settings.ReferenceDataPath)
+        .Configure<CoreBankingOptions>(o => o.FilePath = settings.CoreBankingPath)
+        .Configure<CardProcessorOptions>(o => o.FilePath = settings.CardProcessorPath)
+        .Configure<DatabaseOptions>(o => o.FilePath = settings.DatabasePath)
+        .Configure<IngestionOptions>(o => o.BatchSize = settings.BatchSize)
+        .Configure<RetryOptions>(o => { o.MaxAttempts = settings.MaxAttempts; o.Delay = TimeSpan.FromMilliseconds(settings.RetryDelayMilliseconds); })
         .AddSingleton(TimeProvider.System)
-        .AddSingleton(_ => new ReferenceDataLoader(ExistingFile(settings.ReferenceDataPath)))
+        .AddSingleton<ReferenceDataLoader>()
         .AddSingleton(provider => provider.GetRequiredService<ReferenceDataLoader>().Load())
-        .AddSingleton(new IngestionOptions { BatchSize = settings.BatchSize })
-        .AddSingleton(new RetryOptions { MaxAttempts = settings.MaxAttempts, Delay = TimeSpan.FromMilliseconds(settings.RetryDelayMilliseconds) })
-        .AddSingleton(new SqliteDatabase(Path.GetFullPath(settings.DatabasePath)))
+        .AddSingleton<SqliteDatabase>()
         .AddSingleton<ITransactionStore, SqliteTransactionStore>()
         .AddSingleton<IIngestionService, IngestionService>()
         .AddSingleton<AnalyticsRunner>()
         .AddSingleton<ITransactionRules, TransactionRules>()
         .AddSingleton<IRecordNormalizer<CoreBankingRecord>, CoreBankingNormalizer>()
         .AddSingleton<IRecordNormalizer<CardTransactionRecord>, CardProcessorNormalizer>()
-        .AddSingleton<CoreBankingLineParser>()
-        .AddSingleton<CardTransactionJsonParser>()
-        .AddKeyedSingleton<ITransactionSource>("A", (provider, _) => new CoreBankingCsvSource(ExistingFile(settings.CoreBankingPath),
-            provider.GetRequiredService<CoreBankingLineParser>(), provider.GetRequiredService<IRecordNormalizer<CoreBankingRecord>>()))
-        .AddKeyedSingleton<ITransactionSource>("B", (provider, _) => new CardProcessorJsonSource(ExistingFile(settings.CardProcessorPath),
-            provider.GetRequiredService<CardTransactionJsonParser>(), provider.GetRequiredService<IRecordNormalizer<CardTransactionRecord>>()))
+        .AddKeyedSingleton<ITransactionSource, CoreBankingAdapter>("A")
+        .AddKeyedSingleton<ITransactionSource, CardProcessorAdapter>("B")
         .BuildServiceProvider();
 
     using (services)
@@ -71,7 +71,7 @@ try
         await services.GetRequiredService<SqliteDatabase>().InitializeAsync(cancellationToken);
         if (analytics)
         {
-            var sql = await File.ReadAllTextAsync(ExistingFile(settings.AnalyticsSqlPath), cancellationToken);
+            var sql = await File.ReadAllTextAsync(FilePaths.RequireExisting(settings.AnalyticsSqlPath), cancellationToken);
             foreach (var result in await services.GetRequiredService<AnalyticsRunner>().RunAsync(sql, cancellationToken))
             {
                 PrintTable(result);
@@ -94,14 +94,6 @@ catch (Exception exception)
 {
     Console.Error.WriteLine($"FAILED: {exception.GetType().Name}: {exception.Message}");
     return 1;
-}
-
-static string ExistingFile(string path)
-{
-    var fullPath = Path.GetFullPath(path);
-    return File.Exists(fullPath)
-        ? fullPath
-        : throw new FileNotFoundException($"File not found: {fullPath}. Run the commands from the repository root.");
 }
 
 static void PrintTable(QueryResult result)

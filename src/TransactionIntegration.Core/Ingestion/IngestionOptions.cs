@@ -2,5 +2,5 @@ namespace TransactionIntegration.Core.Ingestion;
 
 public sealed class IngestionOptions
 {
-    public int BatchSize { get; init; } = 1000;
+    public int BatchSize { get; set; } = 1000;
 }

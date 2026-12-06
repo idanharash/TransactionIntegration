@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using TransactionIntegration.Core.Model;
 using TransactionIntegration.Core.Normalization;
 using TransactionIntegration.Infrastructure.Sources;
@@ -7,11 +8,10 @@ namespace TransactionIntegration.Tests.Integration;
 /// <summary>Regression tests for multi-row INSERT ... RETURNING persistence.</summary>
 public class SetBasedPersistenceTests : DatabaseTest
 {
-    private readonly CoreBankingNormalizer _normalizer = new(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create());
-    private readonly CoreBankingLineParser _parser = new();
+    private readonly CoreBankingAdapter _adapter = new(Options.Create(new CoreBankingOptions()), new CoreBankingNormalizer(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create()));
 
     private RecordResult Line(string transactionRef, string amount = "-10.00", string currency = "ILS") =>
-        _normalizer.Normalize(_parser.Parse($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;{amount};{currency};20;SHOP"));
+        _adapter.Read($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;{amount};{currency};20;SHOP");
 
     [Fact]
     public async Task Same_batch_duplicate_keeps_the_first_occurrence()

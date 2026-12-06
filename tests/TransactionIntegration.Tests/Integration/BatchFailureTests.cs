@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using TransactionIntegration.Core.Ingestion;
 using TransactionIntegration.Core.Model;
 using TransactionIntegration.Core.Normalization;
@@ -11,18 +12,17 @@ namespace TransactionIntegration.Tests.Integration;
 
 public class BatchFailureTests : DatabaseTest
 {
-    private readonly CoreBankingNormalizer _normalizer = new(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create());
-    private readonly CoreBankingLineParser _parser = new();
+    private readonly CoreBankingAdapter _adapter = new(Options.Create(new CoreBankingOptions()), new CoreBankingNormalizer(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create()));
 
     private RecordResult Valid(string transactionRef) =>
-        _normalizer.Normalize(_parser.Parse($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;-10.00;ILS;20;SHOP"));
+        _adapter.Read($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;-10.00;ILS;20;SHOP");
 
     /// <summary>Bypasses normalization: lowercase currency violates the table's CHECK constraint (a non-transient failure).</summary>
     private RecordResult Invalid(string transactionRef) =>
         Valid(transactionRef) is { Transaction: { } t } r ? r with { Transaction = t with { Currency = "ils" } } : throw new InvalidOperationException();
 
     private RecordResult Rejected(string transactionRef) =>
-        _normalizer.Normalize(_parser.Parse($"{transactionRef};0012345;;TLV;01/10/2026;-10.00;ILS;20;SHOP"));
+        _adapter.Read($"{transactionRef};0012345;;TLV;01/10/2026;-10.00;ILS;20;SHOP");
 
     private async Task<(long Transactions, long Issues)> CountsAsync() =>
         (await ScalarAsync<long>("SELECT COUNT(*) FROM Transactions"), await ScalarAsync<long>("SELECT COUNT(*) FROM DataQualityIssues"));
@@ -53,8 +53,8 @@ public class BatchFailureTests : DatabaseTest
     {
         await using var locker = await LockDatabaseAsync();
         var logger = new WarningLogger(onWarning: () => locker.Rollback()); // release the lock after the first failed attempt
-        var store = new SqliteTransactionStore(new SqliteDatabase(DatabasePath, busyTimeoutSeconds: 1), TimeProvider.System,
-            new RetryOptions { MaxAttempts = 3, Delay = TimeSpan.FromMilliseconds(10) }, logger);
+        var store = new SqliteTransactionStore(new SqliteDatabase(Options.Create(new DatabaseOptions { FilePath = DatabasePath, BusyTimeoutSeconds = 1 })), TimeProvider.System,
+            Options.Create(new RetryOptions { MaxAttempts = 3, Delay = TimeSpan.FromMilliseconds(10) }), logger);
 
         var result = await store.SaveBatchAsync([Valid("A-1")], CancellationToken.None);
 
@@ -67,8 +67,8 @@ public class BatchFailureTests : DatabaseTest
     {
         await using var locker = await LockDatabaseAsync();
         var logger = new WarningLogger(onWarning: () => { });
-        var store = new SqliteTransactionStore(new SqliteDatabase(DatabasePath, busyTimeoutSeconds: 1), TimeProvider.System,
-            new RetryOptions { MaxAttempts = 3, Delay = TimeSpan.FromMilliseconds(10) }, logger);
+        var store = new SqliteTransactionStore(new SqliteDatabase(Options.Create(new DatabaseOptions { FilePath = DatabasePath, BusyTimeoutSeconds = 1 })), TimeProvider.System,
+            Options.Create(new RetryOptions { MaxAttempts = 3, Delay = TimeSpan.FromMilliseconds(10) }), logger);
 
         var exception = await Assert.ThrowsAsync<SqliteException>(() => store.SaveBatchAsync([Valid("A-1")], CancellationToken.None));
 

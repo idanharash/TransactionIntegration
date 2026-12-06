@@ -9,8 +9,9 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
   </ItemGroup>
 
-  <PropertyGroup>
-  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TransactionIntegration.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Persistence/schema.sql" LogicalName="TransactionIntegration.Infrastructure.schema.sql" />

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Options;
 using TransactionIntegration.Core.Model;
 using TransactionIntegration.Core.Normalization;
 using TransactionIntegration.Infrastructure.Sources;
@@ -10,9 +11,12 @@ public class CardProcessorNormalizerTests
     private static readonly ReferenceData Reference = TestReferenceData.Create();
     private readonly CardProcessorNormalizer _normalizer = new(new TransactionRules(Reference), Reference);
 
-    private readonly CardTransactionJsonParser _parser = new();
+    private readonly CardProcessorAdapter _adapter;
 
-    private RecordResult Normalize(string json) => _normalizer.Normalize(_parser.Parse(JsonDocument.Parse(json).RootElement));
+    public CardProcessorNormalizerTests() => _adapter = new CardProcessorAdapter(Options.Create(new CardProcessorOptions()), _normalizer);
+
+    /// <summary>Through the adapter, so each case starts from a delivered JSON element.</summary>
+    private RecordResult Normalize(string json) => _adapter.Read(JsonDocument.Parse(json).RootElement);
 
     private static string Record(string id = "B-1", string customerRef = "CUST-12345", string firstName = "\"Dana\"", string lastName = "\"Levi\"",
         string postedAt = "\"2026-10-25T08:15:00+03:00\"", string value = "60.00", string currency = "\"ILS\"", string direction = "\"DEBIT\"",

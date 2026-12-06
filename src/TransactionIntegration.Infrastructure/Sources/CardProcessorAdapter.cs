@@ -1,18 +1,40 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.Extensions.Options;
+using TransactionIntegration.Core.Ingestion;
+using TransactionIntegration.Core.Model;
 using TransactionIntegration.Core.Normalization;
 
 namespace TransactionIntegration.Infrastructure.Sources;
 
 /// <summary>
-/// The Source B API format: one element of the response array, deserialized into the provider's DTOs and mapped to
-/// <see cref="CardTransactionRecord"/>. A record whose shape does not match the DTOs is unreadable.
+/// Adapter for Source B, the card processor API: a saved API response (a JSON array), streamed element by element.
+/// It owns everything specific to that API (file access, JSON, the provider's DTOs) and hands each record to the
+/// Core normalizer as a typed <see cref="CardTransactionRecord"/>. In production an HTTP adapter would read the API
+/// response stream the same way.
 /// </summary>
-public sealed class CardTransactionJsonParser
+public sealed class CardProcessorAdapter(IOptions<CardProcessorOptions> options, IRecordNormalizer<CardTransactionRecord> normalizer) : ITransactionSource
 {
     private const string FormatError = "Record does not match the card transaction format.";
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-    public SourceRecord<CardTransactionRecord> Parse(JsonElement element)
+    public string SourceSystem => SourceSystems.CardProcessor;
+
+    /// <summary>Streams the array. A missing file, or one that is not a JSON array, stops the run; the file is checked only when this source is read.</summary>
+    public async IAsyncEnumerable<RecordResult> ReadAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var filePath = FilePaths.RequireExisting(options.Value.FilePath);
+        await using var stream = File.OpenRead(filePath);
+        await foreach (var element in JsonSerializer.DeserializeAsyncEnumerable<JsonElement>(stream, cancellationToken: cancellationToken))
+        {
+            yield return Read(element);
+        }
+    }
+
+    /// <summary>Maps one element to the Core input model and normalizes it.</summary>
+    internal RecordResult Read(JsonElement element) => normalizer.Normalize(Parse(element));
+
+    private SourceRecord<CardTransactionRecord> Parse(JsonElement element)
     {
         var raw = element.GetRawText();
         var dto = ReadDto(element);

@@ -1,16 +1,16 @@
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Options;
 
 namespace TransactionIntegration.Infrastructure.Persistence;
 
-/// <param name="busyTimeoutSeconds">How long SQLite itself waits for a lock before reporting the database as busy.</param>
-public sealed class SqliteDatabase(string databasePath, int busyTimeoutSeconds = 30)
+public sealed class SqliteDatabase(IOptions<DatabaseOptions> options)
 {
     private readonly string _connectionString = new SqliteConnectionStringBuilder
     {
-        DataSource = databasePath,
+        DataSource = Path.GetFullPath(options.Value.FilePath),
         Mode = SqliteOpenMode.ReadWriteCreate,
         Pooling = false,
-        DefaultTimeout = busyTimeoutSeconds,
+        DefaultTimeout = options.Value.BusyTimeoutSeconds,
     }.ToString();
 
     public async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)

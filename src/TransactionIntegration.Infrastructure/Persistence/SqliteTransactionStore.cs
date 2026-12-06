@@ -3,6 +3,7 @@ using System.Text;
 using Dapper;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using TransactionIntegration.Core.Ingestion;
 using TransactionIntegration.Core.Model;
 
@@ -18,8 +19,9 @@ namespace TransactionIntegration.Infrastructure.Persistence;
 /// failure, or the last attempt, is thrown so the run stops.
 /// </summary>
 public sealed class SqliteTransactionStore(
-    SqliteDatabase database, TimeProvider timeProvider, RetryOptions retry, ILogger<SqliteTransactionStore> logger) : ITransactionStore
+    SqliteDatabase database, TimeProvider timeProvider, IOptions<RetryOptions> retryOptions, ILogger<SqliteTransactionStore> logger) : ITransactionStore
 {
+    private readonly RetryOptions _retry = retryOptions.Value;
     private const int SqliteBusy = 5;
     private const int SqliteLocked = 6;
 
@@ -49,11 +51,11 @@ public sealed class SqliteTransactionStore(
             {
                 return await SaveBatchOnceAsync(batch, cancellationToken);
             }
-            catch (SqliteException exception) when (exception.SqliteErrorCode is SqliteBusy or SqliteLocked && attempt < retry.MaxAttempts)
+            catch (SqliteException exception) when (exception.SqliteErrorCode is SqliteBusy or SqliteLocked && attempt < _retry.MaxAttempts)
             {
                 logger.LogWarning("Transient database error (code {Code}) on attempt {Attempt} of {MaxAttempts}; retrying the batch",
-                    exception.SqliteErrorCode, attempt, retry.MaxAttempts);
-                await Task.Delay(retry.Delay * attempt, timeProvider, cancellationToken);
+                    exception.SqliteErrorCode, attempt, _retry.MaxAttempts);
+                await Task.Delay(_retry.Delay * attempt, timeProvider, cancellationToken);
             }
         }
     }
@@ -155,8 +157,8 @@ public sealed class SqliteTransactionStore(
 
 public sealed class RetryOptions
 {
-    public int MaxAttempts { get; init; } = 3;
-    public TimeSpan Delay { get; init; } = TimeSpan.FromMilliseconds(200);
+    public int MaxAttempts { get; set; } = 3;
+    public TimeSpan Delay { get; set; } = TimeSpan.FromMilliseconds(200);
 }
 
 public static class MinorUnits

@@ -1,24 +1,27 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using TransactionIntegration.Core.Model;
 
 namespace TransactionIntegration.Core.Ingestion;
 
 /// <summary>Streams a source into fixed-size batches and saves them sequentially. A batch that still fails after the store's retries stops the run.</summary>
-public sealed class IngestionService(ITransactionStore store, IngestionOptions options, ILogger<IngestionService> logger) : IIngestionService
+public sealed class IngestionService(ITransactionStore store, IOptions<IngestionOptions> options, ILogger<IngestionService> logger) : IIngestionService
 {
+    private readonly int _batchSize = options.Value.BatchSize;
+
     public async Task<IngestionSummary> IngestAsync(ITransactionSource source, CancellationToken cancellationToken)
     {
         var summary = new IngestionSummary(source.SourceSystem);
-        var batch = new List<RecordResult>(options.BatchSize);
+        var batch = new List<RecordResult>(_batchSize);
         logger.LogInformation("Ingestion of {SourceSystem} started", source.SourceSystem);
 
         await foreach (var record in source.ReadAsync(cancellationToken))
         {
             batch.Add(record);
-            if (batch.Count == options.BatchSize)
+            if (batch.Count == _batchSize)
             {
                 summary.Add(batch.Count, await SaveAsync(batch, summary, cancellationToken));
-                batch = new List<RecordResult>(options.BatchSize);
+                batch = new List<RecordResult>(_batchSize);
             }
         }
 

@@ -1,6 +1,7 @@
 using Dapper;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using TransactionIntegration.Core.Ingestion;
 using TransactionIntegration.Core.Normalization;
 using TransactionIntegration.Infrastructure.Persistence;
@@ -18,23 +19,23 @@ public abstract class DatabaseTest : IAsyncLifetime
 
     protected DatabaseTest()
     {
-        Database = new SqliteDatabase(DatabasePath);
+        Database = new SqliteDatabase(Options.Create(new DatabaseOptions { FilePath = DatabasePath }));
         Store = CreateStore(Database, new RetryOptions());
     }
 
     public static SqliteTransactionStore CreateStore(SqliteDatabase database, RetryOptions retry) =>
-        new(database, TimeProvider.System, retry, NullLogger<SqliteTransactionStore>.Instance);
+        new(database, TimeProvider.System, Options.Create(retry), NullLogger<SqliteTransactionStore>.Instance);
 
     public static string SampleFile(string name) => Path.Combine(AppContext.BaseDirectory, "data", name);
 
     public IngestionService Ingestion(int batchSize = 1000, ITransactionStore? store = null) =>
-        new(store ?? Store, new IngestionOptions { BatchSize = batchSize }, NullLogger<IngestionService>.Instance);
+        new(store ?? Store, Options.Create(new IngestionOptions { BatchSize = batchSize }), NullLogger<IngestionService>.Instance);
 
-    public CoreBankingCsvSource CoreBankingSource(string? path = null) =>
-        new(path ?? SampleFile("core_banking.csv"), new CoreBankingLineParser(), new CoreBankingNormalizer(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create()));
+    public CoreBankingAdapter CoreBankingSource(string? path = null) =>
+        new(Options.Create(new CoreBankingOptions { FilePath = path ?? SampleFile("core_banking.csv") }), new CoreBankingNormalizer(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create()));
 
-    public CardProcessorJsonSource CardProcessorSource(string? path = null) =>
-        new(path ?? SampleFile("card_processor.json"), new CardTransactionJsonParser(), new CardProcessorNormalizer(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create()));
+    public CardProcessorAdapter CardProcessorSource(string? path = null) =>
+        new(Options.Create(new CardProcessorOptions { FilePath = path ?? SampleFile("card_processor.json") }), new CardProcessorNormalizer(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create()));
 
     public async Task<List<T>> QueryAsync<T>(string sql, object? param = null)
     {
