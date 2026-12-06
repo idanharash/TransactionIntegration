@@ -31,7 +31,7 @@ Web API, UI, Docker, CI/CD, brokers, scheduler, polling, mock REST server, micro
 | Milestone | Planned end | Actual |
 |---|---|---|
 | M0 plan and approval | 17:45 | 17:35 |
-| M1 Source A end to end | 18:30 | |
+| M1 Source A end to end | 18:30 | 17:43 |
 | M2 Source B, quality policies, dedup | 19:15 | |
 | M3 batches and retry, analytics | 19:50 | |
 | M4 documentation | 20:15 | |
