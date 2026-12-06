@@ -1,33 +1,28 @@
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using TransactionIntegration.Console;
 using TransactionIntegration.Core;
 using TransactionIntegration.Infrastructure;
 
-// Composition root: configuration, logging and registrations; the work is done by ApplicationRunner.
+// Composition root: the Generic Host supplies configuration (appsettings.json next to the executable), logging,
+// options validation and Ctrl+C handling; the work is done by ApplicationRunner.
 try
 {
-    var configuration = new ConfigurationBuilder()
-        .SetBasePath(AppContext.BaseDirectory)
-        .AddJsonFile("appsettings.json", optional: false)
-        .Build();
+    var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { ContentRootPath = AppContext.BaseDirectory });
+    builder.Logging.ClearProviders().AddSimpleConsole(options => { options.SingleLine = true; options.TimestampFormat = "HH:mm:ss "; });
+    builder.Services.Configure<ConsoleLifetimeOptions>(options => options.SuppressStatusMessages = true);
+    builder.Services
+        .AddApplication(builder.Configuration)
+        .AddInfrastructure(builder.Configuration)
+        .AddConsoleApplication(builder.Configuration);
 
-    await using var services = new ServiceCollection()
-        .AddLogging(logging => logging
-            .AddConfiguration(configuration.GetSection("Logging"))
-            .AddSimpleConsole(options => { options.SingleLine = true; options.TimestampFormat = "HH:mm:ss "; }))
-        .AddApplication(configuration)
-        .AddInfrastructure(configuration)
-        .AddConsoleApplication(configuration)
-        .BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
-
-    services.GetRequiredService<IStartupValidator>().Validate(); // all settings, before any work
-
-    using var cancellation = new CancellationTokenSource();
-    Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancellation.Cancel(); };
-    return await services.GetRequiredService<ApplicationRunner>().RunAsync(args, cancellation.Token);
+    using var host = builder.Build();
+    await host.StartAsync(); // validates all settings before any work
+    var stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping; // cancelled by Ctrl+C
+    var exitCode = await host.Services.GetRequiredService<ApplicationRunner>().RunAsync(args, stopping);
+    await host.StopAsync();
+    return exitCode;
 }
 catch (Exception exception)
 {
