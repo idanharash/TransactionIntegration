@@ -36,7 +36,7 @@ The database is `transactions.db` in the current folder, created on first use fr
 ```powershell
 Remove-Item transactions.db
 ```
-Settings (file paths, `BatchSize` default 1000, retry attempts) are in `src/TransactionIntegration.Console/appsettings.json`. Reference data (exchange rates, transaction code and MCC mappings) is in `config/reference-data.json`.
+Settings (one section per component: file paths, `Ingestion:BatchSize` default 1000, `Retry`) are in `src/TransactionIntegration.Console/appsettings.json` and are validated at startup. Reference data (exchange rates, transaction code and MCC mappings) is in `config/reference-data.json`.
 
 ## Demonstration with the sample data
 On an empty database, `--source A` then `--source B`:

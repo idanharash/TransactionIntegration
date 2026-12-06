@@ -5,27 +5,32 @@ One console application, three production projects and one test project. Depende
 
 | Project | Responsibility |
 |---|---|
-| `Core` | Model (`NormalizedTransaction`, `QualityIssue`, `RecordResult`), the shared rules (`ITransactionRules` / `TransactionRules`), one normalizer per source (`IRecordNormalizer<TRecord>`), `RuleResult<T>`, `IngestionService` (batching), the `ITransactionSource` and `ITransactionStore` interfaces. No database or file I/O. |
-| `Infrastructure` | Source adapters `CoreBankingCsvSource` and `CardProcessorJsonSource` (`ITransactionSource`; they read the file and delegate each record to an `IRecordNormalizer`), `SqliteTransactionStore` (Dapper) with typed `TransactionRow` / `IssueRow`, `schema.sql` (embedded), `AnalyticsRunner`, reference data loader. |
-| `Console` | The only composition root: registers configuration, logging, `ITransactionRules`, both normalizers, the store, and each source as a keyed `ITransactionSource` (`A`, `B`); maps arguments to source keys. |
-| `Tests` | Unit tests for the rules and normalizers; integration tests on real SQLite files. |
+| `Core` | Model (`NormalizedTransaction`, `QualityIssue`, `RecordResult`); typed source inputs (`CoreBankingRecord`, `CardTransactionRecord`, wrapped in `SourceRecord<T>`); the shared rules (`ITransactionRules` / `TransactionRules`); one normalizer per source (`IRecordNormalizer<T>`); `RuleResult<T>`; `IngestionService` (`IIngestionService`, batching); `BatchClassification` (business decisions of a batch); the `ITransactionSource` and `ITransactionStore` contracts; `AddApplication`. No database, file, CSV or JSON code. |
+| `Infrastructure` | Source adapters `CoreBankingAdapter` and `CardProcessorAdapter` (`ITransactionSource`): file access, CSV header/delimiter/columns, JSON and the provider DTOs, mapping to the Core input model. `SqliteTransactionStore` (Dapper, typed `TransactionRow` / `IssueRow`), `SqliteDatabase`, embedded `schema.sql`, `AnalyticsRunner`, `ReferenceDataLoader`, typed options per component; `AddInfrastructure`. |
+| `Console` | Composition root (`Program.cs` on the Generic Host: configuration, logging, options validation, Ctrl+C; `AddApplication`, `AddInfrastructure`, `AddConsoleApplication`); `ApplicationRunner` (orchestrates a command), `CommandLineParser`, `ConsoleReporter`. |
+| `Tests` | Unit tests for the rules and normalizers (fed through the adapters); integration tests on real SQLite files. |
 
-Standard .NET configuration, DI and logging only; no EF Core, mediator, CLI framework or generic repository.
+Standard .NET Generic Host, configuration, DI, options and logging only; no EF Core, mediator, CLI framework or generic repository.
 
-**Code conventions.** Rules, normalizers, adapters, the store and the ingestion service are instance classes with constructor-injected dependencies and an interface where a consumer depends on them. Static code is limited to stateless technical helpers (text casing, regexes, JSON reading, minor-unit conversion, row mapping, SQL text building) and constants. Expected data problems are values (`RuleResult<T>`, `RecordResult`), never exceptions; exceptions mean a bug or a structural failure that stops the run.
+**Code conventions.**
+- Rules, normalizers, adapters, the store, the loader, the ingestion service and the runner are instance classes with constructor injection; settings arrive as `IOptions<T>` bound from one `appsettings.json` section each and validated at startup.
+- Registrations are plain typed registrations (`AddSingleton<IService, Implementation>()`, `AddKeyedSingleton<ITransactionSource, CoreBankingAdapter>("A")`). One factory remains: `ReferenceData`, the result of loading a file.
+- Interfaces exist where a consumer depends on a replaceable component (`ITransactionSource`, `ITransactionStore`, `ITransactionRules`, `IRecordNormalizer<T>`, `IIngestionService`); single-use concrete classes have none.
+- Static code is limited to technical helpers (text casing, regexes, JSON reading, `FilePaths`, `MinorUnits`, row mapping, SQL text building), factory methods, constants and the DI extension methods.
+- Expected data problems are values (`RuleResult<T>`, `RecordResult`), never exceptions; exceptions mean a bug or a structural failure that stops the run.
 
 ## Processing flow
-1. **Read (streamed).** Source A is read line by line with `StreamReader` after the header is checked. Source B is read element by element with `JsonSerializer.DeserializeAsyncEnumerable`. Neither file is loaded whole.
-2. **Normalize.** The source adapter passes each record to its `IRecordNormalizer<TRecord>` (a CSV line, or a JSON element mapped to typed DTOs). Every rule returns a `RuleResult<T>`: a value with its corrections, or a rejection. The normalizer returns at the first rejection and otherwise collects all corrections; the result is a `RecordResult`: a `NormalizedTransaction` plus its corrections, or a rejection with the original record content.
-3. **Batch.** `IngestionService` collects `BatchSize` records (default 1000) and saves batches sequentially; each save returns a `BatchResult` that the service adds to the run summary. A saved batch is never modified.
-4. **Persist atomically, set-based.** `SqliteTransactionStore` opens one database transaction per batch:
-   - a reference seen earlier in the same batch is a duplicate (the first occurrence wins);
-   - the remaining valid records go in multi-row `INSERT ... ON CONFLICT (SourceSystem, TransactionRef) DO NOTHING RETURNING SourceSystem, TransactionRef`. Returned rows were inserted; any other record already existed and gets a `DUPLICATE` issue (with its source content). Corrections are recorded only for inserted rows;
-   - one join finds cross-source potential duplicates for all inserted rows;
+1. **Read (streamed).** `ApplicationRunner` resolves the adapter for each source key on the command line. `CoreBankingAdapter` checks the file and header, then reads line by line with `StreamReader`; `CardProcessorAdapter` reads element by element with `JsonSerializer.DeserializeAsyncEnumerable`. Neither file is loaded whole. Each adapter maps a record to the Core input model (`SourceRecord<T>`: a typed record, or the format error and original content).
+2. **Normalize.** The adapter passes the typed record to its `IRecordNormalizer<T>`. Every rule returns a `RuleResult<T>`: a value with its corrections, or a rejection. The normalizer returns at the first rejection and otherwise collects all corrections; the result is a `RecordResult`: a `NormalizedTransaction` plus its corrections, or a rejection with the original record content.
+3. **Batch.** `IngestionService` collects `Ingestion:BatchSize` records (default 1000) and saves batches sequentially; each save returns a `BatchResult` that the service adds to the run summary (a mutable accumulator owned by the run). A saved batch is never modified.
+4. **Persist atomically, set-based.** `SqliteTransactionStore` opens one database transaction per batch. The business decisions are made by `BatchClassification` (Core); the store supplies what only the database knows and writes the result:
+   - `BatchClassification` records rejections, and treats a reference seen earlier in the same batch as a duplicate (the first occurrence wins);
+   - the remaining valid records go in multi-row `INSERT ... ON CONFLICT (SourceSystem, TransactionRef) DO NOTHING RETURNING SourceSystem, TransactionRef`. Returned rows were inserted; `BatchClassification` gives any other record a `DUPLICATE` issue (with its source content) and records corrections only for inserted rows;
+   - one join returns stored rows of another source with the same customer, business date, amount, currency and direction; `BatchClassification` turns them into one `POTENTIAL_DUPLICATE` issue per inserted row;
    - all issues (rejections, corrections, duplicates, potential duplicates) go in multi-row `INSERT ... ON CONFLICT (SourceSystem, TransactionRef, IssueType) DO NOTHING`.
    - Statements are split at about 2,000 parameters, well below SQLite's limit of 32,766. A 1,000-row batch takes about 10 statements. With up to 32,000 parameters per statement, a 4,000-row test took 57 s; with the cap (and a 1,000-row test) the whole suite takes 5 s. The suspected cause, not isolated or profiled, is that SQLite looks up named parameters linearly, which makes binding quadratic in the parameter count.
-5. **Failures.** `SQLITE_BUSY` / `SQLITE_LOCKED` retry the whole batch, at most `MaxAttempts` (3) times with a growing delay. Any other error, or the last failed attempt, rolls the batch back and stops the run with exit code 1. Earlier batches stay committed. There is no checkpoint: re-running the source is safe because ingestion is idempotent.
-6. **Report.** The console prints received, inserted, duplicates, rejected, corrected and potential duplicates per source.
+5. **Failures.** `SQLITE_BUSY` / `SQLITE_LOCKED` retry the whole batch, at most `Retry:MaxAttempts` (3) times with a growing delay. Any other error, or the last failed attempt, rolls the batch back and stops the run with exit code 1. Earlier batches stay committed. There is no checkpoint: re-running the source is safe because ingestion is idempotent.
+6. **Report.** `ConsoleReporter` prints received, inserted, duplicates, rejected, corrected and potential duplicates per source. Exit codes: 0 success, 1 failure or Ctrl+C (committed batches are kept), 2 invalid arguments. An invalid setting stops the host at start, before any work.
 
 ## Physical data model
 Two tables (`src/TransactionIntegration.Infrastructure/Persistence/schema.sql`), created on start with `CREATE ... IF NOT EXISTS`; no migration framework.
@@ -48,6 +53,9 @@ Two tables (`src/TransactionIntegration.Infrastructure/Persistence/schema.sql`),
 | Reference data in `config/reference-data.json`, loaded once | Changeable without a build; no extra tables. | Hard-coded values; database tables (not approved). |
 | Rules return `RuleResult<T>`; normalizers return early on a rejection | Invalid data is an expected outcome, so it is a value, not control flow by exception; corrections travel with the value, so no rule writes to a list it was given. | Throwing an internal `RejectionException` and catching it in the normalizer (the first version, replaced). |
 | Rules and normalizers are injected instances behind interfaces | Dependencies (reference data) are explicit, normalizers and adapters depend on abstractions, and a new source is a new adapter, normalizer and registration. | A static `BusinessRules` class (the first version, replaced). |
+| Adapters own the source format; Core receives typed records | Core normalizes and validates business values only; CSV and JSON details change in one class per source. | Normalizers that split CSV lines and read `JsonElement` (the first version, replaced). |
+| Batch decisions in Core, store does database work only | Duplicate, correction and potential-duplicate decisions are testable without SQL; the store keeps atomicity, `RETURNING` and set-based statements. The match criteria stay in one SQL join so matching remains set-based. | Classification inside the store (the first version, replaced); loading candidate rows into memory to match them in C#. |
+| Generic Host for the console tool | Standard configuration, logging, `ValidateOnStart` options validation and Ctrl+C handling (`ApplicationStopping`) without custom wiring; the run itself is one call to `ApplicationRunner`. | Hand-built `ConfigurationBuilder` + `ServiceCollection` with `Console.CancelKeyPress` (an intermediate version, replaced). |
 
 ## Data quality policies and assumptions
 | Issue in the data | Handling | Issue type |
@@ -92,11 +100,11 @@ This is production-oriented, not production-ready.
 - **Customer master data:** resolve customers through the bank's master data service instead of string normalization; store a stable customer key.
 - **Cross-source reconciliation:** a reconciliation process (or analyst queue) over `POTENTIAL_DUPLICATE` issues that confirms or dismisses each match; analytics then exclude confirmed duplicates.
 - **Scheduling:** an external scheduler (nightly for A, frequent for B); not part of this application. The Source B adapter becomes an HTTP adapter: an `ITransactionSource` that calls the API with authentication, paging and a "since" cursor, and streams the response with the same `DeserializeAsyncEnumerable`, reusing `CardProcessorNormalizer` unchanged.
-- **Additional sources:** one new `ITransactionSource` adapter plus an `IRecordNormalizer<TRecord>`, registered as a keyed source in `Program.cs`; the rules, `IngestionService`, store and analytics stay the same. A `SourceSystem` value is added to the CHECK constraint.
+- **Additional sources:** one new `ITransactionSource` adapter plus an `IRecordNormalizer<TRecord>`, registered as a keyed source in `AddInfrastructure`, plus its options section; the rules, `IngestionService`, store and analytics stay the same. A `SourceSystem` value is added to the CHECK constraint.
 - **Security of financial data:** encrypt the database at rest and the transport to the APIs; keep credentials in a secret store; restrict access to `RecordContent` (raw personal data) and `CustomerFullName`; mask names in non-production copies. Logs never contain record content, names or amounts (already the case).
 - **Monitoring and recovery:** metrics per run (received, rejected, duplicates, duration) with alerts on failure or unusual rejection rates; a failed run is recovered by re-running the source, which idempotency makes safe. With very large files, a checkpoint (last committed batch) would avoid re-reading the file.
 
-## Known structural limitations (found in review, not yet corrected)
-- **Parsing lives in Core.** The CSV field split and the Source B DTOs are inside the Core normalizers. A cleaner split moves format parsing and DTOs into the Infrastructure adapters and gives Core one source-neutral input model.
-- **The store classifies records.** `SqliteTransactionStore` both decides the outcome of each record (rejected, same-batch duplicate, corrected) and writes the rows. That classification belongs in Core, leaving the store with SQL and transactions only.
-- `ReferenceDataLoader` is still a static loader called by the composition root; `IngestionSummary` is a mutable accumulator owned by one run.
+## Known limitations of the code structure
+- `ApplicationRunner` resolves the adapter for each command-line key through `IServiceProvider.GetRequiredKeyedService`, because the key is known only at run time; injecting every adapter would also load the reference data for `--analytics`.
+- `ReferenceData` is registered with one factory delegate (the result of `ReferenceDataLoader.Load()`).
+- The potential-duplicate match criteria are expressed in the store's SQL join, not in Core, so matching stays set-based.
