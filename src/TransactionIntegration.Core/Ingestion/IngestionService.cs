@@ -17,20 +17,22 @@ public sealed class IngestionService(ITransactionStore store, IngestionOptions o
             batch.Add(record);
             if (batch.Count == options.BatchSize)
             {
-                await SaveAsync(batch, summary, cancellationToken);
+                summary.Add(batch.Count, await SaveAsync(batch, summary, cancellationToken));
+                batch = new List<RecordResult>(options.BatchSize);
             }
         }
 
         if (batch.Count > 0)
         {
-            await SaveAsync(batch, summary, cancellationToken);
+            summary.Add(batch.Count, await SaveAsync(batch, summary, cancellationToken));
         }
 
         logger.LogInformation("Ingestion of {SourceSystem} finished: {Received} records in {Batches} batches", source.SourceSystem, summary.Received, summary.Batches);
         return summary;
     }
 
-    private async Task SaveAsync(List<RecordResult> batch, IngestionSummary summary, CancellationToken cancellationToken)
+    /// <summary>Saves one batch and returns its result; it changes neither the batch nor the summary, which it reads only for the log.</summary>
+    private async Task<BatchResult> SaveAsync(IReadOnlyList<RecordResult> batch, IngestionSummary summary, CancellationToken cancellationToken)
     {
         BatchResult result;
         try
@@ -44,8 +46,7 @@ public sealed class IngestionService(ITransactionStore store, IngestionOptions o
             throw;
         }
 
-        summary.Add(batch.Count, result);
-        logger.LogDebug("Batch {Batch} of {SourceSystem} committed: {Count} records", summary.Batches, summary.SourceSystem, batch.Count);
-        batch.Clear();
+        logger.LogDebug("Batch {Batch} of {SourceSystem} committed: {Count} records", summary.Batches + 1, summary.SourceSystem, batch.Count);
+        return result;
     }
 }
