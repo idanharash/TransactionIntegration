@@ -1,6 +1,7 @@
 using System.Text.Json;
 using TransactionIntegration.Core.Model;
 using TransactionIntegration.Core.Normalization;
+using TransactionIntegration.Infrastructure.Sources;
 
 namespace TransactionIntegration.Tests.Unit;
 
@@ -9,7 +10,9 @@ public class CardProcessorNormalizerTests
     private static readonly ReferenceData Reference = TestReferenceData.Create();
     private readonly CardProcessorNormalizer _normalizer = new(new TransactionRules(Reference), Reference);
 
-    private RecordResult Normalize(string json) => _normalizer.Normalize(JsonDocument.Parse(json).RootElement);
+    private readonly CardTransactionJsonParser _parser = new();
+
+    private RecordResult Normalize(string json) => _normalizer.Normalize(_parser.Parse(JsonDocument.Parse(json).RootElement));
 
     private static string Record(string id = "B-1", string customerRef = "CUST-12345", string firstName = "\"Dana\"", string lastName = "\"Levi\"",
         string postedAt = "\"2026-10-25T08:15:00+03:00\"", string value = "60.00", string currency = "\"ILS\"", string direction = "\"DEBIT\"",

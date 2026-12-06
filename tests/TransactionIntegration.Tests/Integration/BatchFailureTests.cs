@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using TransactionIntegration.Core.Ingestion;
 using TransactionIntegration.Core.Model;
 using TransactionIntegration.Core.Normalization;
+using TransactionIntegration.Infrastructure.Sources;
 using TransactionIntegration.Infrastructure.Persistence;
 
 namespace TransactionIntegration.Tests.Integration;
@@ -11,16 +12,17 @@ namespace TransactionIntegration.Tests.Integration;
 public class BatchFailureTests : DatabaseTest
 {
     private readonly CoreBankingNormalizer _normalizer = new(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create());
+    private readonly CoreBankingLineParser _parser = new();
 
     private RecordResult Valid(string transactionRef) =>
-        _normalizer.Normalize($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;-10.00;ILS;20;SHOP");
+        _normalizer.Normalize(_parser.Parse($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;-10.00;ILS;20;SHOP"));
 
     /// <summary>Bypasses normalization: lowercase currency violates the table's CHECK constraint (a non-transient failure).</summary>
     private RecordResult Invalid(string transactionRef) =>
         Valid(transactionRef) is { Transaction: { } t } r ? r with { Transaction = t with { Currency = "ils" } } : throw new InvalidOperationException();
 
     private RecordResult Rejected(string transactionRef) =>
-        _normalizer.Normalize($"{transactionRef};0012345;;TLV;01/10/2026;-10.00;ILS;20;SHOP");
+        _normalizer.Normalize(_parser.Parse($"{transactionRef};0012345;;TLV;01/10/2026;-10.00;ILS;20;SHOP"));
 
     private async Task<(long Transactions, long Issues)> CountsAsync() =>
         (await ScalarAsync<long>("SELECT COUNT(*) FROM Transactions"), await ScalarAsync<long>("SELECT COUNT(*) FROM DataQualityIssues"));

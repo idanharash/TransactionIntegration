@@ -1,5 +1,6 @@
 using TransactionIntegration.Core.Model;
 using TransactionIntegration.Core.Normalization;
+using TransactionIntegration.Infrastructure.Sources;
 
 namespace TransactionIntegration.Tests.Integration;
 
@@ -7,9 +8,10 @@ namespace TransactionIntegration.Tests.Integration;
 public class SetBasedPersistenceTests : DatabaseTest
 {
     private readonly CoreBankingNormalizer _normalizer = new(new TransactionRules(TestReferenceData.Create()), TestReferenceData.Create());
+    private readonly CoreBankingLineParser _parser = new();
 
     private RecordResult Line(string transactionRef, string amount = "-10.00", string currency = "ILS") =>
-        _normalizer.Normalize($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;{amount};{currency};20;SHOP");
+        _normalizer.Normalize(_parser.Parse($"{transactionRef};0012345;LEVI DANA;TLV;01/10/2026;{amount};{currency};20;SHOP"));
 
     [Fact]
     public async Task Same_batch_duplicate_keeps_the_first_occurrence()

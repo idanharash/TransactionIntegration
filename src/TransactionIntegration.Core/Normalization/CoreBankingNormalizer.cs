@@ -4,59 +4,54 @@ using TransactionIntegration.Core.Model;
 namespace TransactionIntegration.Core.Normalization;
 
 /// <summary>
-/// Source A: semicolon-delimited line
-/// TXN_NO;CUST_NO;CUST_NAME;BRANCH;TXN_DATE;AMOUNT;CCY;TXN_CODE;DESCR.
-/// Dates are dd/MM/yyyy at midnight Asia/Jerusalem; negative amounts are debits; names are "LAST FIRST".
+/// Source A rules: dates are dd/MM/yyyy at midnight Asia/Jerusalem; negative amounts are debits; names are "LAST FIRST".
 /// </summary>
-public sealed class CoreBankingNormalizer(ITransactionRules rules, ReferenceData reference) : IRecordNormalizer<string>
+public sealed class CoreBankingNormalizer(ITransactionRules rules, ReferenceData reference) : IRecordNormalizer<CoreBankingRecord>
 {
-    public const string ExpectedHeader = "TXN_NO;CUST_NO;CUST_NAME;BRANCH;TXN_DATE;AMOUNT;CCY;TXN_CODE;DESCR";
-    private const int FieldCount = 9;
-
     private static readonly TimeZoneInfo Jerusalem = TimeZoneInfo.FindSystemTimeZoneById("Asia/Jerusalem");
 
     /// <summary>Applies the rules in order and stops at the first rejection.</summary>
-    public RecordResult Normalize(string line)
+    public RecordResult Normalize(SourceRecord<CoreBankingRecord> record)
     {
-        var fields = line.Split(';');
-        var transactionRef = fields[0].Trim();
+        var input = record.Input;
+        var transactionRef = (input?.TransactionRef ?? record.UnreadableTransactionRef)?.Trim();
         RecordResult Rejected(QualityIssue rejection) =>
-            RecordResult.Rejected(SourceSystems.CoreBanking, transactionRef.Length == 0 ? null : transactionRef, line, rejection);
+            RecordResult.Rejected(SourceSystems.CoreBanking, string.IsNullOrEmpty(transactionRef) ? null : transactionRef, record.RawContent, rejection);
 
-        if (fields.Length != FieldCount)
+        if (input is null)
         {
-            return Rejected(new QualityIssue(IssueTypes.InvalidRecord, IssueOutcome.Rejected, $"Expected {FieldCount} fields, found {fields.Length}."));
+            return Rejected(new QualityIssue(IssueTypes.InvalidRecord, IssueOutcome.Rejected, record.FormatError!));
         }
 
-        if (transactionRef.Length == 0)
+        if (string.IsNullOrEmpty(transactionRef))
         {
             return Rejected(new QualityIssue(IssueTypes.MissingTransactionRef, IssueOutcome.Rejected, "Transaction reference is missing."));
         }
 
-        var customerRef = rules.NormalizeCustomerRef(fields[1]);
+        var customerRef = rules.NormalizeCustomerRef(input.CustomerRef);
         if (customerRef.IsRejected) return Rejected(customerRef.Rejection!);
 
-        var fullName = NormalizeLastFirstName(fields[2]);
+        var fullName = NormalizeLastFirstName(input.CustomerName);
         if (fullName.IsRejected) return Rejected(fullName.Rejection!);
 
-        var date = ParseDate(fields[4]);
+        var date = ParseDate(input.Date);
         if (date.IsRejected) return Rejected(date.Rejection!);
 
-        var amount = ParseSignedAmount(fields[5]);
+        var amount = ParseSignedAmount(input.Amount);
         if (amount.IsRejected) return Rejected(amount.Rejection!);
 
-        var currency = rules.NormalizeCurrency(fields[6]);
+        var currency = rules.NormalizeCurrency(input.Currency);
         if (currency.IsRejected) return Rejected(currency.Rejection!);
 
-        var category = rules.MapCategory(fields[7], reference.LegacyTransactionCodes, "transaction code");
+        var category = rules.MapCategory(input.TransactionCode, reference.LegacyTransactionCodes, "transaction code");
 
         var (direction, originalAmount) = amount.Value;
         var ils = rules.ToIls(originalAmount, currency.Value.Rate);
         var transaction = new NormalizedTransaction(
             SourceSystems.CoreBanking, transactionRef, customerRef.Value, fullName.Value, date.Value.Timestamp, date.Value.BusinessDate,
-            direction, originalAmount, currency.Value.Currency, ils, category.Value, rules.ToTitleOrNull(fields[8]),
+            direction, originalAmount, currency.Value.Currency, ils, category.Value, rules.ToTitleOrNull(input.Description),
             rules.RequiresReview(direction, ils));
-        return RecordResult.Accepted(transaction, line, [.. currency.Corrections, .. category.Corrections]);
+        return RecordResult.Accepted(transaction, record.RawContent, [.. currency.Corrections, .. category.Corrections]);
     }
 
     /// <summary>"LEVI DANA" becomes "Dana Levi". The first word is the last name; the remaining words are the first name.</summary>

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -55,12 +54,14 @@ try
         .AddSingleton<IIngestionService, IngestionService>()
         .AddSingleton<AnalyticsRunner>()
         .AddSingleton<ITransactionRules, TransactionRules>()
-        .AddSingleton<IRecordNormalizer<string>, CoreBankingNormalizer>()
-        .AddSingleton<IRecordNormalizer<JsonElement>, CardProcessorNormalizer>()
-        .AddKeyedSingleton<ITransactionSource>("A", (provider, _) =>
-            new CoreBankingCsvSource(ExistingFile(settings.CoreBankingPath), provider.GetRequiredService<IRecordNormalizer<string>>()))
-        .AddKeyedSingleton<ITransactionSource>("B", (provider, _) =>
-            new CardProcessorJsonSource(ExistingFile(settings.CardProcessorPath), provider.GetRequiredService<IRecordNormalizer<JsonElement>>()))
+        .AddSingleton<IRecordNormalizer<CoreBankingRecord>, CoreBankingNormalizer>()
+        .AddSingleton<IRecordNormalizer<CardTransactionRecord>, CardProcessorNormalizer>()
+        .AddSingleton<CoreBankingLineParser>()
+        .AddSingleton<CardTransactionJsonParser>()
+        .AddKeyedSingleton<ITransactionSource>("A", (provider, _) => new CoreBankingCsvSource(ExistingFile(settings.CoreBankingPath),
+            provider.GetRequiredService<CoreBankingLineParser>(), provider.GetRequiredService<IRecordNormalizer<CoreBankingRecord>>()))
+        .AddKeyedSingleton<ITransactionSource>("B", (provider, _) => new CardProcessorJsonSource(ExistingFile(settings.CardProcessorPath),
+            provider.GetRequiredService<CardTransactionJsonParser>(), provider.GetRequiredService<IRecordNormalizer<CardTransactionRecord>>()))
         .BuildServiceProvider();
 
     using (services)

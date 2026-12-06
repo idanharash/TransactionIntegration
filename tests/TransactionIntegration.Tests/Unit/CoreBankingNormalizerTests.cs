@@ -1,5 +1,6 @@
 using TransactionIntegration.Core.Model;
 using TransactionIntegration.Core.Normalization;
+using TransactionIntegration.Infrastructure.Sources;
 
 namespace TransactionIntegration.Tests.Unit;
 
@@ -7,11 +8,14 @@ public class CoreBankingNormalizerTests
 {
     private static readonly ReferenceData Reference = TestReferenceData.Create();
     private readonly CoreBankingNormalizer _normalizer = new(new TransactionRules(Reference), Reference);
+    private readonly CoreBankingLineParser _parser = new();
+
+    private RecordResult Normalize(string line) => _normalizer.Normalize(_parser.Parse(line));
 
     [Fact]
     public void Debit_line_matches_the_target_model_example()
     {
-        var result = _normalizer.Normalize("A-900102;0012345;LEVI DANA;TLV;03/10/2026;-230.50;ILS;20;SUPERMARKET SHUFERSAL");
+        var result = Normalize("A-900102;0012345;LEVI DANA;TLV;03/10/2026;-230.50;ILS;20;SUPERMARKET SHUFERSAL");
 
         var t = Assert.IsType<NormalizedTransaction>(result.Transaction);
         Assert.Equal("A-900102", t.TransactionRef);
@@ -32,7 +36,7 @@ public class CoreBankingNormalizerTests
     [Fact]
     public void Positive_amount_is_credit()
     {
-        var t = _normalizer.Normalize("A-900101;0012345;LEVI DANA;TLV;01/10/2026;1500.00;ILS;01;SALARY OCT").Transaction!;
+        var t = Normalize("A-900101;0012345;LEVI DANA;TLV;01/10/2026;1500.00;ILS;01;SALARY OCT").Transaction!;
         Assert.Equal((Direction.Credit, 1500m, "INCOME"), (t.Direction, t.OriginalAmount, t.Category));
     }
 
@@ -47,7 +51,7 @@ public class CoreBankingNormalizerTests
     [Fact]
     public void Large_debit_requires_review()
     {
-        var t = _normalizer.Normalize("A-900107;0023456;COHEN YOSSI;HFA;15/10/2026;-45000;ILS;30;TRANSFER TO UNKNOWN ACCOUNT").Transaction!;
+        var t = Normalize("A-900107;0023456;COHEN YOSSI;HFA;15/10/2026;-45000;ILS;30;TRANSFER TO UNKNOWN ACCOUNT").Transaction!;
         Assert.True(t.RequiresReview);
         Assert.Equal("Yossi Cohen", t.CustomerFullName);
     }
@@ -55,7 +59,7 @@ public class CoreBankingNormalizerTests
     [Fact]
     public void Lowercase_foreign_currency_is_corrected_and_converted()
     {
-        var result = _normalizer.Normalize("A-900104;0034567;MIZRAHI NOA;RAA;07/10/2026;-89.90;usd;20;NETFLIX");
+        var result = Normalize("A-900104;0034567;MIZRAHI NOA;RAA;07/10/2026;-89.90;usd;20;NETFLIX");
 
         Assert.Equal(("USD", 332.63m), (result.Transaction!.Currency, result.Transaction.IlsAmount));
         Assert.Equal(IssueTypes.CurrencyCaseNormalized, Assert.Single(result.Issues).IssueType);
@@ -64,7 +68,7 @@ public class CoreBankingNormalizerTests
     [Fact]
     public void Unknown_transaction_code_is_corrected_to_unknown()
     {
-        var result = _normalizer.Normalize("A-900108;0056789;PERETZ AVI;LOD;20/10/2026;-320;EUR;99;HOTEL ROME");
+        var result = Normalize("A-900108;0056789;PERETZ AVI;LOD;20/10/2026;-320;EUR;99;HOTEL ROME");
 
         Assert.Equal(("UNKNOWN", 1280m), (result.Transaction!.Category, result.Transaction.IlsAmount));
         Assert.Equal(IssueTypes.UnknownCategory, Assert.Single(result.Issues).IssueType);
@@ -81,7 +85,7 @@ public class CoreBankingNormalizerTests
     [InlineData(";0045678;BITON MICHAL;BSV;01/10/2026;300;ILS;01;X", IssueTypes.MissingTransactionRef)]
     public void Invalid_lines_are_rejected_with_the_line_preserved(string line, string issueType)
     {
-        var result = _normalizer.Normalize(line);
+        var result = Normalize(line);
 
         Assert.True(result.IsRejected);
         Assert.Equal(line, result.RawContent);
@@ -92,7 +96,7 @@ public class CoreBankingNormalizerTests
     [Fact]
     public void Rejected_record_keeps_only_the_rejection_not_earlier_corrections()
     {
-        var result = _normalizer.Normalize("A-900114;0045678;BITON MICHAL;BSV;01/10/2026;300;chf;01;X");
+        var result = Normalize("A-900114;0045678;BITON MICHAL;BSV;01/10/2026;300;chf;01;X");
         Assert.Equal(IssueTypes.MissingExchangeRate, Assert.Single(result.Issues).IssueType);
     }
 }

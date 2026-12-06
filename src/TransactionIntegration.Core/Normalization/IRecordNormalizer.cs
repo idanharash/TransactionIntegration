@@ -2,8 +2,8 @@ using TransactionIntegration.Core.Model;
 
 namespace TransactionIntegration.Core.Normalization;
 
-/// <summary>Turns one raw record of a source format into a normalized transaction or a rejection.</summary>
-public interface IRecordNormalizer<in TRecord>
+/// <summary>Turns one typed source record into a normalized transaction or a rejection.</summary>
+public interface IRecordNormalizer<TInput> where TInput : class
 {
-    RecordResult Normalize(TRecord record);
+    RecordResult Normalize(SourceRecord<TInput> record);
 }

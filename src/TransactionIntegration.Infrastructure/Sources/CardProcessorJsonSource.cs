@@ -7,10 +7,10 @@ using TransactionIntegration.Core.Normalization;
 namespace TransactionIntegration.Infrastructure.Sources;
 
 /// <summary>
-/// Source B: a saved card processor API response (a JSON array), streamed element by element.
+/// Source B adapter: a saved card processor API response (a JSON array), streamed element by element, parsed and normalized.
 /// In production an HTTP adapter implementing <see cref="ITransactionSource"/> would read the API response stream the same way.
 /// </summary>
-public sealed class CardProcessorJsonSource(string filePath, IRecordNormalizer<JsonElement> normalizer) : ITransactionSource
+public sealed class CardProcessorJsonSource(string filePath, CardTransactionJsonParser parser, IRecordNormalizer<CardTransactionRecord> normalizer) : ITransactionSource
 {
     public string SourceSystem => SourceSystems.CardProcessor;
 
@@ -19,7 +19,7 @@ public sealed class CardProcessorJsonSource(string filePath, IRecordNormalizer<J
         await using var stream = File.OpenRead(filePath);
         await foreach (var element in JsonSerializer.DeserializeAsyncEnumerable<JsonElement>(stream, cancellationToken: cancellationToken))
         {
-            yield return normalizer.Normalize(element);
+            yield return normalizer.Normalize(parser.Parse(element));
         }
     }
 }
