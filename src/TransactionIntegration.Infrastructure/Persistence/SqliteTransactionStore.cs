@@ -9,9 +9,10 @@ using TransactionIntegration.Core.Model;
 namespace TransactionIntegration.Infrastructure.Persistence;
 
 /// <summary>
-/// Saves a batch in one SQLite transaction with set-based statements:
-/// multi-row INSERT ... ON CONFLICT DO NOTHING RETURNING for transactions (rows not returned are same-source duplicates),
-/// one join for cross-source potential duplicates, and multi-row INSERT ... ON CONFLICT DO NOTHING for quality issues.
+/// Persists one batch in one SQLite transaction with set-based statements. The business decisions are made by
+/// <see cref="BatchClassification"/>; this class supplies what only the database can answer and writes the result:
+/// multi-row INSERT ... ON CONFLICT DO NOTHING RETURNING for the candidates (rows not returned already existed),
+/// one join for cross-source matches of the inserted rows, and multi-row INSERT ... ON CONFLICT DO NOTHING for the issues.
 /// Statements are split into chunks of at most <see cref="MaxParametersPerStatement"/> parameters.
 /// A transient failure (database busy or locked) retries the whole batch a bounded number of times; any other
 /// failure, or the last attempt, is thrown so the run stops.
@@ -29,8 +30,9 @@ public sealed class SqliteTransactionStore(
     /// </summary>
     internal const int MaxParametersPerStatement = 2_000;
 
+    /// <summary>Stored rows of another source with the same customer, business date, amount, currency and direction.</summary>
     private const string FindPotentialDuplicatesSql = """
-        SELECT n.TransactionRef AS NewRef, o.SourceSystem || ' ' || o.TransactionRef AS MatchedRef
+        SELECT n.SourceSystem, n.TransactionRef, o.SourceSystem AS MatchedSourceSystem, o.TransactionRef AS MatchedTransactionRef
         FROM Transactions n
         JOIN Transactions o
           ON o.CustomerRef = n.CustomerRef AND o.BusinessDate = n.BusinessDate AND o.OriginalAmountMinor = n.OriginalAmountMinor
@@ -61,32 +63,22 @@ public sealed class SqliteTransactionStore(
         await using var connection = await database.OpenAsync(cancellationToken);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
         var now = timeProvider.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
-        var issues = new List<IssueRow>();
-        int inserted = 0, duplicates = 0, rejected = 0, corrected = 0, potentialDuplicates = 0;
+        var classification = new BatchClassification(batch);
 
-        // 1. Rejections, and same-batch duplicates: only the first occurrence of a reference is a candidate.
-        var candidates = new List<RecordResult>();
-        var seen = new HashSet<(string, string)>();
-        foreach (var record in batch)
-        {
-            if (record.Transaction is not { } t)
-            {
-                issues.AddRange(record.Issues.Select(issue => IssueRow.From(record.SourceSystem, record.TransactionRef, issue, record.RawContent, now)));
-                rejected++;
-            }
-            else if (!seen.Add((t.SourceSystem, t.TransactionRef)))
-            {
-                issues.Add(DuplicateIssue(record, now));
-                duplicates++;
-            }
-            else
-            {
-                candidates.Add(record);
-            }
-        }
+        var inserted = await InsertTransactionsAsync(connection, transaction, classification.Candidates, now, cancellationToken);
+        classification.ApplyInserted(inserted);
+        classification.AddPotentialDuplicates(await FindPotentialDuplicatesAsync(connection, transaction, inserted));
+        await InsertIssuesAsync(connection, transaction, classification.Issues, now, cancellationToken);
 
-        // 2. Insert candidates; RETURNING lists exactly the rows inserted, the others already existed.
-        var insertedKeys = new HashSet<(string, string)>();
+        await transaction.CommitAsync(cancellationToken);
+        return classification.Result;
+    }
+
+    /// <summary>Inserts the candidates; RETURNING lists exactly the rows inserted, the others already existed.</summary>
+    private async Task<HashSet<(string SourceSystem, string TransactionRef)>> InsertTransactionsAsync(SqliteConnection connection,
+        SqliteTransaction transaction, IReadOnlyList<RecordResult> candidates, string now, CancellationToken cancellationToken)
+    {
+        var inserted = new HashSet<(string, string)>();
         foreach (var chunk in candidates.Chunk(MaxParametersPerStatement / TransactionRow.Columns.Length))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -96,57 +88,39 @@ public sealed class SqliteTransactionStore(
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                insertedKeys.Add((reader.GetString(0), reader.GetString(1)));
+                inserted.Add((reader.GetString(0), reader.GetString(1)));
             }
         }
 
-        foreach (var record in candidates)
-        {
-            if (insertedKeys.Contains((record.SourceSystem, record.TransactionRef!)))
-            {
-                inserted++;
-                if (record.Issues.Count > 0)
-                {
-                    issues.AddRange(record.Issues.Select(issue => IssueRow.From(record.SourceSystem, record.TransactionRef, issue, null, now)));
-                    corrected++;
-                }
-            }
-            else
-            {
-                issues.Add(DuplicateIssue(record, now));
-                duplicates++;
-            }
-        }
+        return inserted;
+    }
 
-        // 3. Cross-source potential duplicates of the inserted rows, one issue per inserted row listing all its matches.
-        foreach (var source in insertedKeys.GroupBy(key => key.Item1, key => key.Item2))
+    private async Task<List<PotentialDuplicateMatch>> FindPotentialDuplicatesAsync(SqliteConnection connection,
+        SqliteTransaction transaction, IReadOnlySet<(string SourceSystem, string TransactionRef)> inserted)
+    {
+        var matches = new List<PotentialDuplicateMatch>();
+        foreach (var source in inserted.GroupBy(key => key.SourceSystem, key => key.TransactionRef))
         {
             foreach (var refs in source.Chunk(MaxParametersPerStatement - 1))
             {
-                var matches = await connection.QueryAsync<(string NewRef, string MatchedRef)>(
-                    FindPotentialDuplicatesSql, new { SourceSystem = source.Key, Refs = refs }, transaction);
-                foreach (var match in matches.GroupBy(m => m.NewRef))
-                {
-                    var matched = string.Join(", ", match.Select(m => m.MatchedRef));
-                    var issue = new QualityIssue(IssueTypes.PotentialDuplicate, IssueOutcome.PotentialDuplicate,
-                        $"Same customer, business date, amount, currency and direction as {matched}; both kept until reconciliation.",
-                        OriginalValue: matched);
-                    issues.Add(IssueRow.From(source.Key, match.Key, issue, null, now));
-                    potentialDuplicates++;
-                }
+                matches.AddRange(await connection.QueryAsync<PotentialDuplicateMatch>(
+                    FindPotentialDuplicatesSql, new { SourceSystem = source.Key, Refs = refs }, transaction));
             }
         }
 
-        // 4. All quality issues of the batch; at most one per record and issue type.
+        return matches;
+    }
+
+    /// <summary>At most one issue per record and issue type (unique index).</summary>
+    private async Task InsertIssuesAsync(SqliteConnection connection, SqliteTransaction transaction,
+        IReadOnlyList<RecordIssue> issues, string now, CancellationToken cancellationToken)
+    {
         foreach (var chunk in issues.Chunk(MaxParametersPerStatement / IssueRow.Columns.Length))
         {
-            await using var command = MultiRowInsert(connection, transaction, "DataQualityIssues", IssueRow.Columns, chunk,
-                "ON CONFLICT (SourceSystem, TransactionRef, IssueType) DO NOTHING");
+            await using var command = MultiRowInsert(connection, transaction, "DataQualityIssues", IssueRow.Columns,
+                chunk.Select(issue => IssueRow.From(issue, now)), "ON CONFLICT (SourceSystem, TransactionRef, IssueType) DO NOTHING");
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
-
-        await transaction.CommitAsync(cancellationToken);
-        return new BatchResult(inserted, duplicates, rejected, corrected, potentialDuplicates);
     }
 
     /// <summary>
@@ -177,10 +151,6 @@ public sealed class SqliteTransactionStore(
         command.CommandText = sql.Append(' ').Append(suffix).Append(';').ToString();
         return command;
     }
-
-    private static IssueRow DuplicateIssue(RecordResult record, string now) =>
-        IssueRow.From(record.SourceSystem, record.TransactionRef, new QualityIssue(IssueTypes.Duplicate, IssueOutcome.Duplicate,
-            "Transaction reference already loaded from this source; not inserted again."), record.RawContent, now);
 }
 
 public sealed class RetryOptions

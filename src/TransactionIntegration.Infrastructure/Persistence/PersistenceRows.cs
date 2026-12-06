@@ -1,4 +1,5 @@
 using System.Globalization;
+using TransactionIntegration.Core.Ingestion;
 using TransactionIntegration.Core.Model;
 
 namespace TransactionIntegration.Infrastructure.Persistence;
@@ -89,15 +90,15 @@ internal sealed record IssueRow(
         new(nameof(DetectedAtUtc), r => r.DetectedAtUtc),
     ];
 
-    public static IssueRow From(string sourceSystem, string? transactionRef, QualityIssue issue, string? recordContent, string detectedAtUtc) => new(
-        sourceSystem,
-        transactionRef,
-        issue.IssueType,
-        OutcomeName(issue.Outcome),
-        issue.Reason,
-        issue.OriginalValue,
-        issue.CorrectedValue,
-        recordContent,
+    public static IssueRow From(RecordIssue recordIssue, string detectedAtUtc) => new(
+        recordIssue.SourceSystem,
+        recordIssue.TransactionRef,
+        recordIssue.Issue.IssueType,
+        OutcomeName(recordIssue.Issue.Outcome),
+        recordIssue.Issue.Reason,
+        recordIssue.Issue.OriginalValue,
+        recordIssue.Issue.CorrectedValue,
+        recordIssue.RecordContent,
         detectedAtUtc);
 
     private static string OutcomeName(IssueOutcome outcome) => outcome switch
