@@ -52,7 +52,7 @@ try
         .AddSingleton(new RetryOptions { MaxAttempts = settings.MaxAttempts, Delay = TimeSpan.FromMilliseconds(settings.RetryDelayMilliseconds) })
         .AddSingleton(new SqliteDatabase(Path.GetFullPath(settings.DatabasePath)))
         .AddSingleton<ITransactionStore, SqliteTransactionStore>()
-        .AddSingleton<IngestionService>()
+        .AddSingleton<IIngestionService, IngestionService>()
         .AddSingleton<AnalyticsRunner>()
         .AddSingleton<ITransactionRules, TransactionRules>()
         .AddSingleton<IRecordNormalizer<string>, CoreBankingNormalizer>()
@@ -81,7 +81,7 @@ try
         foreach (var name in sources!)
         {
             var source = services.GetRequiredKeyedService<ITransactionSource>(name);
-            var summary = await services.GetRequiredService<IngestionService>().IngestAsync(source, cancellationToken);
+            var summary = await services.GetRequiredService<IIngestionService>().IngestAsync(source, cancellationToken);
             PrintSummary(summary);
         }
     }

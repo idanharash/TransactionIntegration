@@ -4,7 +4,7 @@ using TransactionIntegration.Core.Model;
 namespace TransactionIntegration.Core.Ingestion;
 
 /// <summary>Streams a source into fixed-size batches and saves them sequentially. A batch that still fails after the store's retries stops the run.</summary>
-public sealed class IngestionService(ITransactionStore store, IngestionOptions options, ILogger<IngestionService> logger)
+public sealed class IngestionService(ITransactionStore store, IngestionOptions options, ILogger<IngestionService> logger) : IIngestionService
 {
     public async Task<IngestionSummary> IngestAsync(ITransactionSource source, CancellationToken cancellationToken)
     {
