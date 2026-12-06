@@ -23,6 +23,7 @@
   <ItemGroup>
     <None Include="../../data/**" LinkBase="data" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../config/**" LinkBase="config" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../analytics.sql" Link="analytics.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

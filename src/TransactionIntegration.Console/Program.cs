@@ -12,7 +12,10 @@ using TransactionIntegration.Infrastructure.Sources;
 const string Usage = """
     Usage (from the repository root):
       dotnet run --project src/TransactionIntegration.Console -- --source A|B|all
+      dotnet run --project src/TransactionIntegration.Console -- --analytics
     """;
+
+var analytics = args is ["--analytics"];
 
 string[]? sources = args is ["--source", var sourceArg] ? sourceArg.ToUpperInvariant() switch
 {
@@ -22,7 +25,7 @@ string[]? sources = args is ["--source", var sourceArg] ? sourceArg.ToUpperInvar
     _ => null,
 } : null;
 
-if (sources is null)
+if (sources is null && !analytics)
 {
     Console.Error.WriteLine(Usage);
     return 2;
@@ -49,6 +52,7 @@ try
         .AddSingleton(new SqliteDatabase(Path.GetFullPath(settings.DatabasePath)))
         .AddSingleton<ITransactionStore, SqliteTransactionStore>()
         .AddSingleton<IngestionService>()
+        .AddSingleton<AnalyticsRunner>()
         .AddSingleton<CoreBankingNormalizer>()
         .AddSingleton<CardProcessorNormalizer>()
         .BuildServiceProvider();
@@ -57,7 +61,18 @@ try
     {
         var cancellationToken = CancellationToken.None;
         await services.GetRequiredService<SqliteDatabase>().InitializeAsync(cancellationToken);
-        foreach (var name in sources)
+        if (analytics)
+        {
+            var sql = await File.ReadAllTextAsync(ExistingFile(settings.AnalyticsSqlPath), cancellationToken);
+            foreach (var result in await services.GetRequiredService<AnalyticsRunner>().RunAsync(sql, cancellationToken))
+            {
+                PrintTable(result);
+            }
+
+            return 0;
+        }
+
+        foreach (var name in sources!)
         {
             ITransactionSource source = name == "A"
                 ? new CoreBankingCsvSource(ExistingFile(settings.CoreBankingPath), services.GetRequiredService<CoreBankingNormalizer>())
@@ -81,6 +96,25 @@ static string ExistingFile(string path)
     return File.Exists(fullPath)
         ? fullPath
         : throw new FileNotFoundException($"File not found: {fullPath}. Run the commands from the repository root.");
+}
+
+static void PrintTable(QueryResult result)
+{
+    Console.WriteLine();
+    Console.WriteLine(result.Title);
+    var widths = result.Columns.Select((column, i) => result.Rows.Select(row => row[i].Length).Append(column.Length).Max()).ToList();
+    string Line(IReadOnlyList<string> cells) => "| " + string.Join(" | ", cells.Select((cell, i) => cell.PadRight(widths[i]))) + " |";
+    Console.WriteLine(Line(result.Columns));
+    Console.WriteLine("|" + string.Join("|", widths.Select(w => new string('-', w + 2))) + "|");
+    foreach (var row in result.Rows)
+    {
+        Console.WriteLine(Line(row));
+    }
+
+    if (result.Rows.Count == 0)
+    {
+        Console.WriteLine("(no rows)");
+    }
 }
 
 static void PrintSummary(IngestionSummary s)
