@@ -9,6 +9,8 @@ public sealed class AppSettings
     public string ReferenceDataPath { get; init; } = "";
     public string AnalyticsSqlPath { get; init; } = "";
     public int BatchSize { get; init; }
+    public int MaxAttempts { get; init; }
+    public int RetryDelayMilliseconds { get; init; }
 
     public void Validate()
     {
@@ -20,6 +22,11 @@ public sealed class AppSettings
         if (BatchSize <= 0)
         {
             throw new InvalidOperationException($"Setting {nameof(BatchSize)} must be a positive number.");
+        }
+
+        if (MaxAttempts <= 0 || RetryDelayMilliseconds < 0)
+        {
+            throw new InvalidOperationException($"Settings {nameof(MaxAttempts)} (positive) and {nameof(RetryDelayMilliseconds)} (not negative) are invalid.");
         }
     }
 

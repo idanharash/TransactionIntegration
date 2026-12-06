@@ -45,6 +45,7 @@ try
         .AddSingleton(TimeProvider.System)
         .AddSingleton(_ => ReferenceDataLoader.Load(ExistingFile(settings.ReferenceDataPath)))
         .AddSingleton(new IngestionOptions { BatchSize = settings.BatchSize })
+        .AddSingleton(new RetryOptions { MaxAttempts = settings.MaxAttempts, Delay = TimeSpan.FromMilliseconds(settings.RetryDelayMilliseconds) })
         .AddSingleton(new SqliteDatabase(Path.GetFullPath(settings.DatabasePath)))
         .AddSingleton<ITransactionStore, SqliteTransactionStore>()
         .AddSingleton<IngestionService>()

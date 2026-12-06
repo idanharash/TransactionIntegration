@@ -3,7 +3,7 @@ using TransactionIntegration.Core.Model;
 
 namespace TransactionIntegration.Core.Ingestion;
 
-/// <summary>Streams a source into fixed-size batches and saves them sequentially. A batch failure stops the run.</summary>
+/// <summary>Streams a source into fixed-size batches and saves them sequentially. A batch that still fails after the store's retries stops the run.</summary>
 public sealed class IngestionService(ITransactionStore store, IngestionOptions options, ILogger<IngestionService> logger)
 {
     public async Task<IngestionSummary> IngestAsync(ITransactionSource source, CancellationToken cancellationToken)
@@ -32,7 +32,18 @@ public sealed class IngestionService(ITransactionStore store, IngestionOptions o
 
     private async Task SaveAsync(List<RecordResult> batch, IngestionSummary summary, CancellationToken cancellationToken)
     {
-        var result = await store.SaveBatchAsync(batch, cancellationToken);
+        BatchResult result;
+        try
+        {
+            result = await store.SaveBatchAsync(batch, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogError("Batch {Batch} of {SourceSystem} failed and was rolled back; {Committed} earlier batches ({Received} records) are committed. Stopping. Re-running the source is safe.",
+                summary.Batches + 1, summary.SourceSystem, summary.Batches, summary.Received);
+            throw;
+        }
+
         summary.Add(batch.Count, result);
         logger.LogDebug("Batch {Batch} of {SourceSystem} committed: {Count} records", summary.Batches, summary.SourceSystem, batch.Count);
         batch.Clear();

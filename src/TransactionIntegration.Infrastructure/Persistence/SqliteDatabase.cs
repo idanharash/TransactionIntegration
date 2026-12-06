@@ -2,13 +2,15 @@ using Microsoft.Data.Sqlite;
 
 namespace TransactionIntegration.Infrastructure.Persistence;
 
-public sealed class SqliteDatabase(string databasePath)
+/// <param name="busyTimeoutSeconds">How long SQLite itself waits for a lock before reporting the database as busy.</param>
+public sealed class SqliteDatabase(string databasePath, int busyTimeoutSeconds = 30)
 {
     private readonly string _connectionString = new SqliteConnectionStringBuilder
     {
         DataSource = databasePath,
         Mode = SqliteOpenMode.ReadWriteCreate,
         Pooling = false,
+        DefaultTimeout = busyTimeoutSeconds,
     }.ToString();
 
     public async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Dapper;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 using TransactionIntegration.Core.Ingestion;
 using TransactionIntegration.Core.Model;
 
@@ -9,9 +10,15 @@ namespace TransactionIntegration.Infrastructure.Persistence;
 /// <summary>
 /// Saves a batch in one SQLite transaction. Same-source duplicates are detected by the affected-row count of
 /// INSERT ... ON CONFLICT DO NOTHING; quality issues use the same pattern, so repeated ingestion adds nothing.
+/// A transient failure (database busy or locked) retries the whole batch a bounded number of times; any other
+/// failure, or the last attempt, is thrown so the run stops.
 /// </summary>
-public sealed class SqliteTransactionStore(SqliteDatabase database, TimeProvider timeProvider) : ITransactionStore
+public sealed class SqliteTransactionStore(
+    SqliteDatabase database, TimeProvider timeProvider, RetryOptions retry, ILogger<SqliteTransactionStore> logger) : ITransactionStore
 {
+    private const int SqliteBusy = 5;
+    private const int SqliteLocked = 6;
+
     private const string InsertTransactionSql = """
         INSERT INTO Transactions (SourceSystem, TransactionRef, CustomerRef, CustomerFullName, TransactionTimestampUtc,
             OriginalOffset, BusinessDate, Direction, OriginalAmountMinor, Currency, IlsAmountMinor, Category, Description,
@@ -39,6 +46,23 @@ public sealed class SqliteTransactionStore(SqliteDatabase database, TimeProvider
         """;
 
     public async Task<BatchResult> SaveBatchAsync(IReadOnlyList<RecordResult> batch, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await SaveBatchOnceAsync(batch, cancellationToken);
+            }
+            catch (SqliteException exception) when (exception.SqliteErrorCode is SqliteBusy or SqliteLocked && attempt < retry.MaxAttempts)
+            {
+                logger.LogWarning("Transient database error (code {Code}) on attempt {Attempt} of {MaxAttempts}; retrying the batch",
+                    exception.SqliteErrorCode, attempt, retry.MaxAttempts);
+                await Task.Delay(retry.Delay * attempt, timeProvider, cancellationToken);
+            }
+        }
+    }
+
+    private async Task<BatchResult> SaveBatchOnceAsync(IReadOnlyList<RecordResult> batch, CancellationToken cancellationToken)
     {
         await using var connection = await database.OpenAsync(cancellationToken);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -136,6 +160,12 @@ public sealed class SqliteTransactionStore(SqliteDatabase database, TimeProvider
         private static string FormatOffset(TimeSpan offset) =>
             (offset < TimeSpan.Zero ? "-" : "+") + offset.Duration().ToString(@"hh\:mm", CultureInfo.InvariantCulture);
     }
+}
+
+public sealed class RetryOptions
+{
+    public int MaxAttempts { get; init; } = 3;
+    public TimeSpan Delay { get; init; } = TimeSpan.FromMilliseconds(200);
 }
 
 public static class MinorUnits
