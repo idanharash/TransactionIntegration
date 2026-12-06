@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TransactionIntegration.Console/TransactionIntegration.Console.csproj" />
+    <Project Path="src/TransactionIntegration.Core/TransactionIntegration.Core.csproj" />
+    <Project Path="src/TransactionIntegration.Infrastructure/TransactionIntegration.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TransactionIntegration.Tests/TransactionIntegration.Tests.csproj" />
+  </Folder>
+</Solution>

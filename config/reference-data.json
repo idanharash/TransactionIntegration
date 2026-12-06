@@ -1,0 +1,5 @@
+{
+  "exchangeRatesToIls": { "ILS": 1.00, "USD": 3.70, "EUR": 4.00, "GBP": 4.70 },
+  "legacyTransactionCodes": { "01": "INCOME", "20": "CARD_PURCHASE", "30": "TRANSFER" },
+  "cardMccCategories": { "5411": "GROCERIES", "5541": "FUEL", "5814": "RESTAURANTS", "5942": "SHOPPING", "7011": "TRAVEL" }
+}
