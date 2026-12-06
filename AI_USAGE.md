@@ -27,9 +27,6 @@ I used Claude (Claude Code) throughout: for the requirements discussion, the pla
 - **Why:** it keeps every guarantee (deduplication, issue tracking, atomicity, retry) while reducing a 1,000-row batch to about 10 statements.
 - **What the tests showed:** the first version put up to 32,000 parameters in one statement, and a 4,000-row test took 57 seconds. The AI's first two explanations (Dapper parameter handling, then the shape of the test data) were wrong; measuring after each change ruled them out. Statements are now capped at about 2,000 parameters, and the suite runs in 5 seconds again (verified). The suspected cause is that SQLite looks up named parameters linearly, so binding is quadratic in the parameter count; this was not profiled, and the fix changed the test size at the same time, so the cause is not isolated.
 
----
-Sections 5–17 come from my review after submission. All 74 tests passed and the end-to-end output was correct, but I rejected the design anyway: passing tests showed the behaviour was right, not that the code was maintainable. I asked for the corrections on `main`, one change at a time, each shown as code before its commit. After every change the database content and analytics output were compared with a baseline taken before the refactoring (identical each time), and exit codes were checked.
-
 ## 5. Positional persistence arrays → typed rows
 - **Original AI decision:** the store built each row as `object?[]`, with the column names in separate `string[]` lists; `MultiRowInsert` matched them by position.
 - **My objection:** a value and its column were linked only by index; adding or reordering a column could silently write into the wrong column. Principle: strongly typed persistence models.
