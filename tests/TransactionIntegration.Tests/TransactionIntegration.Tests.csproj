@@ -20,4 +20,9 @@
     <ProjectReference Include="..\..\src\TransactionIntegration.Infrastructure\TransactionIntegration.Infrastructure.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="../../data/**" LinkBase="data" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../config/**" LinkBase="config" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
